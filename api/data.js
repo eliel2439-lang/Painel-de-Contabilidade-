@@ -51,6 +51,8 @@ const MAINTENANCE_KEY = ROOT + ":maintenance";
 const MAX_BACKUPS = 1;
 const BACKUP_INTERVAL_MS = 24 * 60 * 60 * 1000;
 const TOKEN_TTL_MS = 12 * 60 * 60 * 1000;
+// Acesso 1 (administrativo) fica logado por 60 dias, mesmo fechando o navegador.
+const ADMIN_TTL_MS = 60 * 24 * 60 * 60 * 1000;
 const MAX_BODY_CONTACTS = 5000;
 const GZIP_PREFIX = "__gzip_base64_v1__:";
 
@@ -709,7 +711,7 @@ function appendSetCookie(res, value) {
 function setAdminCookie(req, res, token) {
   const proto = String(req.headers?.["x-forwarded-proto"] || "https").split(",")[0].trim().toLowerCase();
   const secure = proto === "https" ? "; Secure" : "";
-  appendSetCookie(res, `${ADMIN_COOKIE}=${encodeURIComponent(token)}; Path=/; HttpOnly; SameSite=Strict${secure}`);
+  appendSetCookie(res, `${ADMIN_COOKIE}=${encodeURIComponent(token)}; Path=/; HttpOnly; SameSite=Strict; Max-Age=${Math.floor(ADMIN_TTL_MS / 1000)}${secure}`);
 }
 function clearAdminCookie(req, res) {
   const proto = String(req.headers?.["x-forwarded-proto"] || "https").split(",")[0].trim().toLowerCase();
@@ -755,7 +757,7 @@ function commissionAccessList(meta) {
 }
 
 function issueAdmin(meta) {
-  return signPayload({ type: "admin", v: meta.adminVersion || 1, iat: now(), exp: now() + TOKEN_TTL_MS });
+  return signPayload({ type: "admin", v: meta.adminVersion || 1, iat: now(), exp: now() + ADMIN_TTL_MS });
 }
 function issueSeller() {
   // Acesso 2 é apenas o portal dos vendedores. A identidade usada nas
