@@ -21,6 +21,9 @@ const LEGACY_BACKUP_PREFIX = LEGACY_KEY + ":bak:";
 const LEGACY_BACKUP_INDEX = LEGACY_KEY + ":bak:indice";
 
 const ROOT = "prospeccao-v4";
+// Relatórios da extensão: dia no horário de São Paulo e chave do cliente (DDD + 8 últimos dígitos, com ou sem o 9).
+const evDia = (t) => new Date(Number(t) - 3 * 3600e3).toISOString().slice(0, 10);
+const evCliente = (n) => { const d = String(n || "").replace(/\D/g, ""); return d.replace(/^55/, "").slice(0, 2) + d.slice(-8); };
 const META_KEY = ROOT + ":meta";
 const STATS_KEY = ROOT + ":stats"; // legado/materialização para migração
 const STATS_SELLER_PREFIX = ROOT + ":stats:seller:";
@@ -1645,6 +1648,24 @@ export default async function handler(req, res) {
         return;
       }
 
+      // Eventos registrados pela extensão, para os relatórios: ?mode=events&de=AAAA-MM-DD&ate=AAAA-MM-DD (até 45 dias)
+      if (mode === "events") {
+        if (!validateSession(meta, req)) { res.status(401).json({ error: "sessão inválida ou expirada" }); return; }
+        const hoje = evDia(Date.now());
+        const rx = /^\d{4}-\d{2}-\d{2}$/;
+        const ate = rx.test(String(req.query.ate || "")) ? String(req.query.ate) : hoje;
+        const de = rx.test(String(req.query.de || "")) ? String(req.query.de) : ate;
+        const eventos = [];
+        let d = de;
+        for (let i = 0; i < 45 && d <= ate; i++) {
+          for (const linha of await client.lrange(`${ROOT}:ev:${d}`, 0, -1)) { try { eventos.push(JSON.parse(linha)); } catch (_) {} }
+          d = new Date(Date.parse(d + "T12:00:00Z") + 86400e3).toISOString().slice(0, 10);
+        }
+        const vendas = Object.values((await client.hgetall(`${ROOT}:vendas`)) || {}).map((v) => { try { return JSON.parse(v); } catch (_) { return null; } })
+          .filter((v) => v && v.dia >= de && v.dia <= ate);
+        res.status(200).json({ ok: true, de, ate, eventos, vendas });
+        return;
+      }
       if (mode === "health") {
         requireAdmin(meta, req);
         const [refs, mem] = await Promise.all([
@@ -1913,6 +1934,60 @@ export default async function handler(req, res) {
       } catch (err) {
         res.status(502).json({ error: "a inteligência artificial não respondeu a tempo" });
       } finally { clearTimeout(timer); }
+      return;
+    }
+
+    // Extensão "ES Avisos do WhatsApp": registro do que acontece em cada WhatsApp
+    // (mensagem enviada, resposta, site, preço, follow-up, sugestão, venda), para os
+    // relatórios diário e semanal. Só grava; nada é enviado a cliente por aqui.
+    if (action === "log_events") {
+      if (!validateSession(meta, req)) { res.status(401).json({ error: "sessão inválida ou expirada" }); return; }
+      const wa = String(body.wa || "").replace(/\D/g, "").slice(-4);
+      const lista = Array.isArray(body.eventos) ? body.eventos.slice(0, 200) : [];
+      if (!wa || !lista.length) { res.status(400).json({ error: "faltou o WhatsApp ou os eventos" }); return; }
+      const TIPOS = ["env", "resp", "site", "siteF", "preco", "precoF", "fu", "sug", "sugOk", "sugEd", "respDono", "venda", "vendaX"];
+      const txt = (v, n) => String(v == null ? "" : v).replace(/[\u0000-\u001f]/g, " ").slice(0, n);
+      const agoraMs = Date.now();
+      let gravados = 0;
+      const dias = new Set();
+      for (const e of lista) {
+        const t = Number(e && e.t);
+        const k = String(e && e.k || "");
+        if (!TIPOS.includes(k) || !Number.isFinite(t) || t > agoraMs + 86400e3 || t < agoraMs - 45 * 86400e3) continue;
+        const n = String(e.n || "").replace(/\D/g, "").slice(0, 15);
+        const dia = evDia(t);
+        const reg = { t, k, n, wa };
+        if (e.uf) reg.uf = txt(e.uf, 2).toUpperCase();
+        if (e.cid) reg.cid = txt(e.cid, 60);
+        if (e.c) reg.c = txt(e.c, 20);
+        if (e.pr) reg.pr = 1;
+        if (e.ia) reg.ia = txt(e.ia, 20);
+        if (e.fq === "site" || e.fq === "preco") reg.fq = e.fq;
+        if (e.fn) reg.fn = clampInt(e.fn, 0, 9);
+        if (e.fase) reg.fase = txt(e.fase, 10);
+        if (e.x) reg.x = txt(e.x, 160);
+        if (k === "venda" || k === "vendaX") {
+          if (n.length < 12) continue;
+          const cli = evCliente(n);
+          if (k === "vendaX") { await client.hdel(`${ROOT}:vendas`, cli); gravados++; continue; }
+          const v = clampInt(e.v, 0, 99999);
+          if (!v) continue;
+          const sv = ["site", "google", "ambos"].includes(e.sv) ? e.sv : "site";
+          // uma venda por cliente: se outro WhatsApp já registrou, só completa de onde veio
+          const antes = JSON.parse((await client.hget(`${ROOT}:vendas`, cli)) || "null");
+          const venda = antes ? Object.assign(antes, { v, sv }) : { n, v, sv, t, dia, wa: "" };
+          if (!e.sem && !venda.wa) venda.wa = wa;
+          await client.hset(`${ROOT}:vendas`, cli, JSON.stringify(venda));
+          gravados++;
+          continue;
+        }
+        const id = `${wa}|${t}|${k}|${n}`;
+        if (await client.sadd(`${ROOT}:ev:id:${dia}`, id)) await client.rpush(`${ROOT}:ev:${dia}`, JSON.stringify(reg));
+        dias.add(dia);
+        gravados++;
+      }
+      for (const dia of dias) { await client.expire(`${ROOT}:ev:${dia}`, 400 * 86400); await client.expire(`${ROOT}:ev:id:${dia}`, 400 * 86400); }
+      res.status(200).json({ ok: true, gravados });
       return;
     }
 
