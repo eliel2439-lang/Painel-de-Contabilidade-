@@ -1936,6 +1936,7 @@ export default async function handler(req, res) {
         "automatica (mensagem de robô, saudação automática, ausência, menu, propaganda); " +
         "recusa (não quer, não tem interesse, já tem, fechou, pediu para parar); " +
         "adiamento (vai ver, vai analisar, vai falar com alguém, agradeceu, respondeu sem pedir nada); " +
+        (body.v >= 2 ? "preco (pede o valor, o preço ou o orçamento do site: quanto custa, quanto fica, qual o investimento. Perguntar só se tem mensalidade, se parcela, como é o pagamento, o domínio ou a hospedagem NÃO é preco, é pergunta); " : "") +
         "pergunta (pergunta, pedido, dúvida ou conversa que precisa de uma pessoa responder); " +
         "outro (não dá para saber).";
       const ctrl = new AbortController();
@@ -1950,7 +1951,8 @@ export default async function handler(req, res) {
         if (!r.ok) { res.status(502).json({ error: `a inteligência artificial respondeu ${r.status}` }); return; }
         const d = await r.json();
         const dito = String(d?.content?.[0]?.text || "").toLowerCase().normalize("NFD").replace(/[^a-z]/g, "");
-        const classe = ["automatica", "recusa", "adiamento", "pergunta", "outro"].find(c => dito.startsWith(c)) || "outro";
+        let classe = ["automatica", "recusa", "adiamento", "pergunta", "preco", "outro"].find(c => dito.startsWith(c)) || "outro";
+        if (classe === "preco" && !(body.v >= 2)) classe = "pergunta";          // extensão antiga não conhece "preco"
         res.status(200).json({ ok: true, classe });
       } catch (err) {
         res.status(502).json({ error: "a inteligência artificial não respondeu a tempo" });
