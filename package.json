@@ -11,6 +11,7 @@
   "dependencies": {
     "ioredis": "^5.4.1",
     "lucide-react": "^0.383.0",
+    "pdfkit": "^0.21.0",
     "react": "^18.2.0",
     "react-dom": "^18.2.0",
     "recharts": "^2.12.0"
