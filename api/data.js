@@ -1838,6 +1838,22 @@ export default async function handler(req, res) {
       }
 
       // Eventos registrados pela extensão, para os relatórios: ?mode=events&de=AAAA-MM-DD&ate=AAAA-MM-DD (até 45 dias)
+      // "Com quem falar hoje" em dados, para a extensão postar como mensagem no grupo (números clicáveis).
+      if (mode === "lista_manha") {
+        if (!validateSession(meta, req)) { res.status(401).json({ error: "sessão inválida ou expirada" }); return; }
+        const hoje = evDia(Date.now());
+        const dia = /^\d{4}-\d{2}-\d{2}$/.test(String(req.query.dia || "")) ? String(req.query.dia) : hoje;
+        const ini = new Date(Date.parse(dia + "T12:00:00Z") - 7 * 86400e3).toISOString().slice(0, 10);
+        const { eventos } = await evCarrega(client, ini, dia);
+        const cand = evQuentes(eventos);
+        const chave = `${ROOT}:rel:manha:${dia}:${eventos.length}`;
+        let L = null;
+        try { L = JSON.parse((await client.get(chave)) || "null"); } catch (_) {}
+        if (!L) { L = await evOrdena(cand); if (L && L.ia) await client.set(chave, JSON.stringify(L), "EX", 3 * 3600); }
+        const rot = (await client.hgetall(`${ROOT}:wa:rot`)) || {};
+        res.status(200).json({ ok: true, dia, total: cand.length, ia: !!L.ia, lista: L.lista.map((a) => ({ n: a.n, rot: rot[a.wa] || ("final " + a.wa), fala: a.fala, quando: a.quando, motivo: a.motivo, fazer: a.fazer })) });
+        return;
+      }
       if (mode === "diag") {
         if (!validateSession(meta, req)) { res.status(401).json({ error: "sessão inválida ou expirada" }); return; }
         const itens = ((await client.lrange(`${ROOT}:diag`, 0, 39)) || []).map((x) => { try { return JSON.parse(x); } catch (_) { return null; } }).filter(Boolean);
