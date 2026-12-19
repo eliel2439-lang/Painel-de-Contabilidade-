@@ -2274,6 +2274,7 @@ export default async function handler(req, res) {
         "COMO FUNCIONA",
         "- Para começar: o cliente manda a logo e preenche um formulário com as informações e os serviços do escritório; o domínio é escolhido junto com ele. O contrato é assinado online (ZapSign).",
         "- Prazo: em média 8 dias, dependendo da agilidade do cliente em conferir.",
+        "- Antes de finalizar, o cliente confere tudo e pede os ajustes que quiser (cores, textos, fotos, serviços). Como o pagamento pode ficar para o final, ele só paga depois de ver o site pronto.",
         "- Depois da entrega: trocar telefone, endereço, e-mail, fotos e serviços não tem custo. O site é do cliente. Refazer o site inteiro (novo layout) é cobrado à parte.",
         "- Na entrega o cliente recebe um relatório mostrando tudo o que foi feito.",
         "",
@@ -2289,7 +2290,7 @@ export default async function handler(req, res) {
         "COMO ESCREVER",
         "- Antes da mensagem pode vir o histórico da conversa, entre <historico> e </historico> (linhas CLIENTE e NOS). Use para entender o contexto e não repetir o que já foi dito.",
         "- Português do Brasil, direto e profissional, tratando por você. Sem o nome do cliente, sem emoji, sem elogio, sem saudação longa, sem pressionar a fechar e sem frases de vendedor.",
-        "- Responda a tudo o que ele perguntou, com a explicação que um cliente leigo precisa para entender, em um ou dois parágrafos curtos (até umas 6 frases). Se a mensagem tiver duas perguntas, responda as duas.",
+        "- Responda a tudo o que ele perguntou, com a explicação que um cliente leigo precisa para entender, em um ou dois parágrafos curtos (até umas 6 frases, no máximo 900 caracteres). Se a mensagem tiver duas perguntas, responda as duas.",
         "- Quando fizer sentido, termine com um próximo passo simples e sem pressão (por exemplo, oferecer explicar como começar).",
         "- Não fale de juros de cartão nem de cláusulas do contrato, a não ser que ele pergunte.",
         "- Não invente fato do negócio que não esteja acima ou nos exemplos. Se para responder bem faltar uma informação que só Eliel tem (por exemplo nota fiscal, CNPJ, um caso muito específico, um prazo diferente), escreva mesmo assim a melhor resposta honesta possível, sem afirmar o que você não sabe, e avise Eliel na primeira linha, neste formato exato: CONFERIR: o que ele precisa conferir ou completar",
@@ -2311,7 +2312,7 @@ export default async function handler(req, res) {
         const mc = resposta.match(/^\s*CONFERIR:\s*(.+)\n?/i);
         if (mc) { conferir = mc[1].replace(/\s+/g, " ").trim().slice(0, 200); resposta = resposta.slice(mc[0].length); }
         resposta = resposta.trim().replace(/^["“]|["”]$/g, "").trim();
-        if (!resposta || /NAO_RESPONDER/i.test(resposta) || resposta.length > 1100) { resposta = ""; conferir = ""; }
+        if (!resposta || /NAO_RESPONDER/i.test(resposta) || resposta.length > 1600) { resposta = ""; conferir = ""; }
         res.status(200).json({ ok: true, resposta, conferir });
       } catch (err) {
         res.status(502).json({ error: "a inteligência artificial não respondeu a tempo" });
