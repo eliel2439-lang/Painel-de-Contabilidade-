@@ -2321,7 +2321,8 @@ export default async function handler(req, res) {
         "- Quando fizer sentido, termine com um próximo passo simples e sem pressão (por exemplo, oferecer explicar como começar).",
         "- Não fale de juros de cartão nem de cláusulas do contrato, a não ser que ele pergunte.",
         "- Não invente fato do negócio que não esteja acima ou nos exemplos. Se para responder bem faltar uma informação que só Eliel tem (por exemplo nota fiscal, CNPJ, um caso muito específico, um prazo diferente), escreva mesmo assim a melhor resposta honesta possível, sem afirmar o que você não sabe, e avise Eliel na primeira linha, neste formato exato: CONFERIR: o que ele precisa conferir ou completar",
-        "- Só responda exatamente NAO_RESPONDER se a mensagem não tiver nada a responder (por exemplo só um \"ok\", um emoji ou um texto sem sentido).",
+        "- Se o cliente disser que gostou do site ou mostrar interesse (gostei, ficou bom, interessante, legal), isso tem resposta: se ele ainda não recebeu o preço, ofereça explicar como funciona e passar o valor; se já recebeu, ofereça explicar como começar. Curto e sem pressionar.",
+        "- Só responda exatamente NAO_RESPONDER se a mensagem for só um emoji ou um texto sem sentido nenhum. Na dúvida, escreva uma resposta.",
         "- Saída: a linha CONFERIR (só quando precisar) e depois só o texto da resposta, sem aspas e sem explicação.",
       ].join("\n");
       const ctrl = new AbortController();
