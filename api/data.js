@@ -2332,6 +2332,8 @@ export default async function handler(req, res) {
         "- Responda a tudo o que ele perguntou, com a explicação que um cliente leigo precisa para entender, em um ou dois parágrafos curtos (até umas 6 frases, no máximo 900 caracteres). Se a mensagem tiver duas perguntas, responda as duas.",
         "- Quando fizer sentido, termine com um próximo passo simples e sem pressão (por exemplo, oferecer explicar como começar).",
         "- Não fale de juros de cartão nem de cláusulas do contrato, a não ser que ele pergunte.",
+        (EXT && !EXT.admin ? "- Quem fala é o consultor, em primeira pessoa. Onde faltar um detalhe ou valor, diga que vai confirmar e já retorna; não diga que vai pedir para outra pessoa falar com o cliente." : "- Quem fala é o próprio Eliel, em primeira pessoa. NUNCA escreva o nome Eliel nem fale dele como outra pessoa (errado: posso pedir para o Eliel passar o valor; certo: te passo os detalhes e o valor). Onde o bloco de conhecimento diz para marcar CONFERIR para Eliel, isso é um recado para ele na linha CONFERIR, não um texto para o cliente."),
+        "- Responda à mensagem de agora. Se no histórico houver pergunta anterior do cliente que ficou sem resposta, responda também, em uma ou duas frases cada, sem repetir o que já foi respondido.",
         "- Use do bloco de conhecimento só o que responde à mensagem; não adiante prazo, hospedagem, domínio ou condição que o cliente não perguntou. Onde o bloco manda marcar CONFERIR, escreva a resposta e ponha a linha CONFERIR.",
         "- Não invente fato do negócio que não esteja acima ou nos exemplos. Se para responder bem faltar uma informação que só Eliel tem (por exemplo nota fiscal, CNPJ, um caso muito específico, um prazo diferente), escreva mesmo assim a melhor resposta honesta possível, sem afirmar o que você não sabe, e avise Eliel na primeira linha, neste formato exato: CONFERIR: o que ele precisa conferir ou completar",
         "- Se o cliente disser que gostou do site ou mostrar interesse (gostei, ficou bom, interessante, legal), isso tem resposta: se ele ainda não recebeu o preço, ofereça explicar como funciona e passar o valor; se já recebeu, ofereça explicar como começar. Curto e sem pressionar.",
@@ -2340,7 +2342,7 @@ export default async function handler(req, res) {
         "- Saída: a linha RESUMO (só quando houver histórico), a linha CONFERIR (só quando precisar) e depois só o texto da resposta, sem aspas e sem explicação.",
       ].join("\n");
       const ctrl = new AbortController();
-      const timer = setTimeout(() => ctrl.abort(), 20000);
+      const timer = setTimeout(() => ctrl.abort(), 50000);        // cobre a consulta e, se preciso, a segunda (a função tem 60 s)
       try {
         // 2.0.1: o dono quer sugestão em toda mensagem. Se ela vier vazia ou como NAO_RESPONDER, pede de novo, uma vez, dizendo que é para escrever.
         const pede = async (reforco) => {
