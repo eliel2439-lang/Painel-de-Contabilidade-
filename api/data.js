@@ -2328,19 +2328,33 @@ export default async function handler(req, res) {
       const ctrl = new AbortController();
       const timer = setTimeout(() => ctrl.abort(), 20000);
       try {
-        const r = await fetch("https://api.anthropic.com/v1/messages", {
-          method: "POST", signal: ctrl.signal,
-          headers: { "content-type": "application/json", "x-api-key": apiKey, "anthropic-version": "2023-06-01" },
-          body: JSON.stringify({ model: process.env.ANTHROPIC_MODEL_RESPOSTA || "claude-sonnet-5-5", max_tokens: 500, system,
-            messages: [{ role: "user", content: `${evHistorico(body.historico)}<mensagem>${texto.replace(/[<>]/g, " ")}</mensagem>` }] }),
-        });
-        if (!r.ok) { res.status(502).json({ error: `a inteligência artificial respondeu ${r.status}` }); return; }
-        const d = await r.json();
-        let resposta = String(d?.content?.[0]?.text || "").trim(), conferir = "";
-        const mc = resposta.match(/^\s*CONFERIR:\s*(.+)\n?/i);
-        if (mc) { conferir = mc[1].replace(/\s+/g, " ").trim().slice(0, 200); resposta = resposta.slice(mc[0].length); }
-        resposta = resposta.trim().replace(/^["“]|["”]$/g, "").trim();
-        if (!resposta || /NAO_RESPONDER/i.test(resposta) || resposta.length > 1600) { resposta = ""; conferir = ""; }
+        // 2.0.1: o dono quer sugestão em toda mensagem. Se ela vier vazia ou como NAO_RESPONDER, pede de novo, uma vez, dizendo que é para escrever.
+        const pede = async (reforco) => {
+          const r = await fetch("https://api.anthropic.com/v1/messages", {
+            method: "POST", signal: ctrl.signal,
+            headers: { "content-type": "application/json", "x-api-key": apiKey, "anthropic-version": "2023-06-01" },
+            body: JSON.stringify({ model: process.env.ANTHROPIC_MODEL_RESPOSTA || "claude-sonnet-5-5", max_tokens: 700, system,
+              messages: [{ role: "user", content: `${evHistorico(body.historico)}<mensagem>${texto.replace(/[<>]/g, " ")}</mensagem>${reforco}` }] }),
+          });
+          if (!r.ok) return { erro: r.status };
+          const d = await r.json();
+          const bruto = (Array.isArray(d?.content) ? d.content : []).filter((b) => b && b.type === "text").map((b) => b.text || "").join("\n").trim();
+          let resposta = bruto, conferir = "";
+          const mc = resposta.match(/^\s*CONFERIR:\s*(.+)\n?/i);
+          if (mc) { conferir = mc[1].replace(/\s+/g, " ").trim().slice(0, 200); resposta = resposta.slice(mc[0].length); }
+          resposta = resposta.trim().replace(/^["“]|["”]$/g, "").trim();
+          const motivo = !bruto ? "vazio:" + String(d?.stop_reason || "") : /NAO_RESPONDER/i.test(resposta) ? "nao_responder" : !resposta ? "so_conferir" : resposta.length > 1600 ? "longa" : "";
+          return { resposta: motivo ? "" : resposta, conferir: motivo ? "" : conferir, motivo };
+        };
+        let R = await pede("");
+        if (R.erro) { res.status(502).json({ error: `a inteligência artificial respondeu ${R.erro}` }); return; }
+        let motivo = R.motivo;
+        if (!R.resposta && !/^[\s\p{Extended_Pictographic}\uFE0F\u200D.!?]*$/u.test(texto)) {
+          const R2 = await pede("\nO dono pediu uma sugestão para esta mensagem. Escreva a resposta, curta e completa" + (R.motivo === "longa" ? ", em no máximo 6 frases" : "") + "; não responda NAO_RESPONDER.");
+          if (!R2.erro && R2.resposta) R = R2; else motivo = motivo + "|" + (R2.erro || R2.motivo);
+        }
+        const resposta = R.resposta || "", conferir = R.conferir || "";
+        if (!resposta) { res.status(200).json({ ok: true, resposta: "", conferir: "", motivo }); return; }
         res.status(200).json({ ok: true, resposta, conferir });
       } catch (err) {
         res.status(502).json({ error: "a inteligência artificial não respondeu a tempo" });
