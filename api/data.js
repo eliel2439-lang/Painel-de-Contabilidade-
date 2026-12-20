@@ -1875,6 +1875,12 @@ export default async function handler(req, res) {
         res.status(200).json({ ok: true, itens });
         return;
       }
+      if (mode === "envlog") {
+        if (!validateSession(meta, req)) { res.status(401).json({ error: "sessão inválida ou expirada" }); return; }
+        const itens = ((await client.lrange(`${RZ}:envlog`, 0, 799)) || []).map((x) => { try { return JSON.parse(x); } catch (_) { return null; } }).filter(Boolean);
+        res.status(200).json({ ok: true, itens });
+        return;
+      }
       if (mode === "events") {
         if (!validateSession(meta, req)) { res.status(401).json({ error: "sessão inválida ou expirada" }); return; }
         const hoje = evDia(Date.now());
@@ -2242,6 +2248,18 @@ export default async function handler(req, res) {
       await client.lpush(chave, JSON.stringify({ t: Date.now(), wa: lim(body.wa, 8), v: lim(body.v, 12), passo: lim(body.passo, 60), motivo: lim(body.motivo, 160), tela: lim(body.tela, 3200) }));
       await client.ltrim(chave, 0, 39);
       await client.expire(chave, 30 * 86400);
+      res.status(200).json({ ok: true });
+      return;
+    }
+
+    // Extensão: diário curto do envio (preparar, plano, ok, início e fim), para conferir depois o que cada WhatsApp fez.
+    if (action === "log_envio") {
+      if (!validateSession(meta, req)) { res.status(401).json({ error: "sessão inválida ou expirada" }); return; }
+      const lim = (t, n) => String(t || "").replace(/[\u0000-\u001f]/g, " ").slice(0, n);
+      const chave = `${RZ}:envlog`;
+      await client.lpush(chave, JSON.stringify({ t: Date.now(), wa: lim(body.wa, 8), v: lim(body.v, 12), passo: lim(body.passo, 40), motivo: lim(body.motivo, 240) }));
+      await client.ltrim(chave, 0, 799);
+      await client.expire(chave, 15 * 86400);
       res.status(200).json({ ok: true });
       return;
     }
