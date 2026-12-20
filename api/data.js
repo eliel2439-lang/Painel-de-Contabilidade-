@@ -2239,7 +2239,7 @@ export default async function handler(req, res) {
       if (!validateSession(meta, req)) { res.status(401).json({ error: "sessão inválida ou expirada" }); return; }
       const lim = (t, n) => String(t || "").replace(/[\u0000-\u001f]/g, " ").slice(0, n);
       const chave = `${RZ}:diag`;
-      await client.lpush(chave, JSON.stringify({ t: Date.now(), wa: lim(body.wa, 8), v: lim(body.v, 12), passo: lim(body.passo, 60), motivo: lim(body.motivo, 160), tela: lim(body.tela, 1800) }));
+      await client.lpush(chave, JSON.stringify({ t: Date.now(), wa: lim(body.wa, 8), v: lim(body.v, 12), passo: lim(body.passo, 60), motivo: lim(body.motivo, 160), tela: lim(body.tela, 3200) }));
       await client.ltrim(chave, 0, 39);
       await client.expire(chave, 30 * 86400);
       res.status(200).json({ ok: true });
