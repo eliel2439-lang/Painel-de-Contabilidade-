@@ -1151,6 +1151,18 @@ export default function PainelProspeccao() {
     return res;
   };
 
+  const esvaziarCidade = async (uf, cidade, confirm, expected) => {
+    if (!painelGeralOk) throw new Error("somente o Acesso 1 pode esvaziar uma cidade");
+    const seg = segmentoAtual;
+    const res = await executarAcao("clear_city", { seg, uf, city: cidade, confirm, expected }, tokenEstado(seg, uf), { timeoutMs: 60000 });
+    const current = dataRef.current || emptyData();
+    const segData = current.segmentos?.[seg] || {};
+    const ufData = segData[uf] || {};
+    const city = { ...defaultCidade(), ...(ufData[cidade] || {}), ...(res.citySummary || {}), contatos: [], _contatosCarregados: true };
+    commitData({ ...current, segmentos: { ...current.segmentos, [seg]: { ...segData, [uf]: { ...ufData, [cidade]: city } } } });
+    return res;
+  };
+
   const exportarCSV = () => {
     const linhas = [["Segmento", "Estado", "Cidade", "Empresas", "Fechados (cidade)", "Valor (R$)", "Status", "Vendedor", "Observacao"]];
     for (const seg of data.ordemSegmentos) {
@@ -1735,6 +1747,7 @@ export default function PainelProspeccao() {
                 onRegistrarEnvio={(cidade, contatoId) => registrarEnvioContato(ufSelecionado, cidade, contatoId)}
                 onDesmarcarEnvio={(cidade, contatoId) => desmarcarEnvioContato(ufSelecionado, cidade, contatoId)}
                 onRemoverContato={(cidade, contatoId) => removerContato(ufSelecionado, cidade, contatoId)}
+                onEsvaziarCidade={(cidade, confirm, expected) => esvaziarCidade(ufSelecionado, cidade, confirm, expected)}
               />
             ) : (
               <SellerEstadoView
@@ -2242,7 +2255,7 @@ function SellerEstadoView({ uf, segmentoAtual, data, resumoGlobal, onVoltar, ven
   );
 }
 
-function EstadoView({ uf, segmentoAtual, data, updateCidade, filtro, setFiltro, sortBy, setSortBy, onVoltar, resumo, resumoGlobal, vendedorAtual, mensagem, onChangeMensagem, canEditMessage, onCarregarContatos, onImportContatos, onRegistrarEnvio, onDesmarcarEnvio, onRemoverContato }) {
+function EstadoView({ uf, segmentoAtual, data, updateCidade, filtro, setFiltro, sortBy, setSortBy, onVoltar, resumo, resumoGlobal, vendedorAtual, mensagem, onChangeMensagem, canEditMessage, onCarregarContatos, onImportContatos, onRegistrarEnvio, onDesmarcarEnvio, onRemoverContato, onEsvaziarCidade }) {
   const s = STATES_GEO.states[uf];
   const [x, y, w, h] = s.bbox;
   const pad = Math.max(w, h) * 0.1;
@@ -2938,13 +2951,14 @@ function EstadoView({ uf, segmentoAtual, data, updateCidade, filtro, setFiltro, 
           onRegistrarEnvio={(contatoId) => onRegistrarEnvio(cidadeContatos, contatoId)}
           onDesmarcar={(contatoId) => onDesmarcarEnvio(cidadeContatos, contatoId)}
           onRemover={(contatoId) => onRemoverContato(cidadeContatos, contatoId)}
+          onEsvaziar={onEsvaziarCidade ? (confirm, expected) => onEsvaziarCidade(cidadeContatos, confirm, expected) : null}
         />
       )}
     </div>
   );
 }
 
-function ContatosModal({ cidade, uf, segmentoAtual, mensagem, contatos, vendedorEstado, onFechar, onImportar, onRegistrarEnvio, onDesmarcar, onRemover, canManage = true }) {
+function ContatosModal({ cidade, uf, segmentoAtual, mensagem, contatos, vendedorEstado, onFechar, onImportar, onRegistrarEnvio, onDesmarcar, onRemover, onEsvaziar = null, canManage = true }) {
   const [texto, setTexto] = useState("");
   const [copiadoId, setCopiadoId] = useState(null);
   const [pendentes, setPendentes] = useState({});
@@ -3051,6 +3065,32 @@ function ContatosModal({ cidade, uf, segmentoAtual, mensagem, contatos, vendedor
     catch (e) { setPendente(id, "erro"); setErroLocal(String(e?.message || e)); }
   };
 
+  const [esvaziando, setEsvaziando] = useState("");
+  const [abrirEsvaziar, setAbrirEsvaziar] = useState(false);
+  const [senhaEsvaziar, setSenhaEsvaziar] = useState("");
+  const [esvaziados, setEsvaziados] = useState(0);
+
+  const baixarCopia = () => {
+    const linhas = [["Nome da empresa", "Telefone", "Endereço"], ...contatos.map((c) => [c.nome, c.telefone, c.endereco])];
+    const csv = linhas.map((l) => l.map((v) => `"${String(v || "").replace(/"/g, '""')}"`).join(";")).join("\r\n");
+    const url = URL.createObjectURL(new Blob(["\uFEFF" + csv], { type: "text/csv;charset=utf-8;" }));
+    const a = document.createElement("a");
+    a.href = url; a.download = `Copia ${segmentoAtual} ${uf} ${cidade} ${contatos.length} contatos.csv`;
+    document.body.appendChild(a); a.click(); a.remove();
+    setTimeout(() => URL.revokeObjectURL(url), 10000);
+  };
+
+  const esvaziar = async () => {
+    if (esvaziando || senhaEsvaziar.trim() !== "123") return;
+    setEsvaziando("salvando"); setErroLocal(""); setImportResumo(null);
+    try {
+      baixarCopia();
+      const r = await onEsvaziar(senhaEsvaziar.trim(), contatos.length);
+      setEsvaziados(numOrZero(r?.removedCount)); setAbrirEsvaziar(false); setSenhaEsvaziar("");
+    } catch (e) { setErroLocal(String(e?.message || e)); }
+    finally { setEsvaziando(""); }
+  };
+
   const copiarDados = async (contato) => {
     const partes = [contato.nome, contato.telefone, contato.endereco].filter(Boolean);
     try {
@@ -3110,6 +3150,24 @@ function ContatosModal({ cidade, uf, segmentoAtual, mensagem, contatos, vendedor
             {importando && <Loader2 size={14} className="animate-spin" />} {importando ? "Salvando contatos…" : "Importar contatos"}
           </button>
         </div>}
+
+        {esvaziados > 0 && contatos.length === 0 && (
+          <div style={{ background: "#1c261f", border: "1px solid #3d6849" }} className="text-[11px] text-[#9fd3ab] px-3 py-2.5 rounded-lg">{esvaziados} contato(s) retirados. Os números estão livres para lançar em outro lugar.</div>
+        )}
+        {canManage && onEsvaziar && contatos.length > 0 && (enviados > 0 ? (
+          <div className="text-[11px] text-slate-500">Esvaziar cidade: bloqueado, porque {enviados} contato(s) já receberam mensagem.</div>
+        ) : !abrirEsvaziar ? (
+          <button onClick={() => setAbrirEsvaziar(true)} style={{ border: "1px solid #7f3d38", color: "#f0a89f" }} className="text-xs font-semibold px-3 py-2.5 rounded-lg flex items-center gap-1.5 self-start"><Trash2 size={14} /> Esvaziar cidade</button>
+        ) : (
+          <div style={{ background: "#2a1c1c", border: "1px solid #7f3d38" }} className="rounded-lg px-3 py-3 flex flex-col gap-2">
+            <div className="text-xs text-[#f0a89f]">Vão sair <b>{contatos.length} contatos</b> de {cidade} ({segmentoAtual}). Uma cópia é baixada antes. Digite a senha para confirmar:</div>
+            <input value={senhaEsvaziar} onChange={(e) => setSenhaEsvaziar(e.target.value)} placeholder="senha" inputMode="numeric" autoComplete="off" aria-label="Senha para esvaziar a cidade" style={{ background: "#14181f", border: "1px solid #2c3444" }} className="px-3 py-2.5 rounded-lg text-sm text-slate-100" />
+            <div className="flex gap-2">
+              <button onClick={esvaziar} disabled={!!esvaziando || senhaEsvaziar.trim() !== "123"} style={{ background: "#a34a42", color: "#fff", opacity: !esvaziando && senhaEsvaziar.trim() === "123" ? 1 : 0.45 }} className="text-xs font-semibold px-3 py-2.5 rounded-lg flex items-center gap-1.5">{esvaziando && <Loader2 size={13} className="animate-spin" />} {esvaziando ? "Esvaziando…" : `Esvaziar ${contatos.length} contatos`}</button>
+              <button onClick={() => { setAbrirEsvaziar(false); setSenhaEsvaziar(""); }} disabled={!!esvaziando} className="text-xs text-slate-400 px-3 py-2.5">Cancelar</button>
+            </div>
+          </div>
+        ))}
 
         <div className="overflow-y-auto flex flex-col gap-2" style={{ minHeight: 60 }}>
           {contatos.length === 0 && <div className="text-center text-slate-500 text-sm py-6">Nenhum contato ainda nesta cidade.</div>}

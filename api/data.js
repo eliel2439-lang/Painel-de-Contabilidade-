@@ -2806,6 +2806,70 @@ export default async function handler(req, res) {
       return;
     }
 
+    // Esvazia UMA cidade de uma vez (somente Acesso 1). Recusa se houver qualquer
+    // contato já enviado ou se a cidade mudou desde que foi aberta na tela.
+    if (action === "clear_city") {
+      const seg = String(body.seg || "");
+      const uf = String(body.uf || "").toUpperCase();
+      const cityName = normalizeName(body.city);
+      requireAdmin(meta, req);
+      if (!seg || !uf || !cityName) { res.status(400).json({ error: "cidade inválida" }); return; }
+      // Trava contra clique sem querer; a segurança real é o requireAdmin acima.
+      if (String(body.confirm || "").trim() !== "123") { res.status(400).json({ error: "senha de confirmação incorreta" }); return; }
+
+      const output = await withLock(client, IMPORT_LOCK_KEY, async () => {
+        await ensureNotMaintenance(client);
+        await ensurePhoneIndexUnlocked(client);
+        return withLock(client, cityLockKey(seg, uf, cityName), async () => {
+          await ensureNotMaintenance(client);
+          const current = { ...defaultCity(), ...(await readCity(client, seg, uf, cityName)) };
+          const contacts = Array.isArray(current.contatos) ? current.contatos : [];
+          if (!contacts.length) return { city: current, removed: 0 }; // retry idempotente
+          const sent = contacts.filter((c) => c?.enviado).length;
+          if (sent) { const e = new Error(`esta cidade tem ${sent} contato(s) já enviado(s) e não pode ser esvaziada`); e.statusCode = 409; throw e; }
+          if (Number(body.expected) !== contacts.length) { const e = new Error("a lista desta cidade mudou; feche, abra de novo e confira antes de esvaziar"); e.statusCode = 409; throw e; }
+
+          // Só libera telefones cujo índice aponta para ESTA cidade.
+          const phones = [...new Set(contacts.map((c) => normalizePhone(c?.telefone)).filter(Boolean))];
+          const indexed = phones.length ? await client.hmget(PHONE_INDEX_KEY, ...phones) : [];
+          const release = new Set(phones.filter((_, i) => {
+            const v = parsePhoneIndexValue(indexed[i]);
+            return v && v.seg === seg && v.uf === uf && v.city === cityName;
+          }));
+
+          // Duplicatas históricas: uma única leitura do painel, passando o índice
+          // para a outra cópia em vez de liberar o telefone.
+          const replacement = new Map();
+          for (const ref of release.size ? await client.smembers(STATE_INDEX_KEY) : []) {
+            const parsed = parseStateRef(ref);
+            if (!parsed) continue;
+            for (const name of await client.hkeys(stateSummaryKey(parsed.seg, parsed.uf))) {
+              if (parsed.seg === seg && parsed.uf === uf && name === cityName) continue;
+              const other = await readCity(client, parsed.seg, parsed.uf, name);
+              for (const c of Array.isArray(other.contatos) ? other.contatos : []) {
+                const phone = normalizePhone(c?.telefone);
+                if (release.has(phone) && !replacement.has(phone)) replacement.set(phone, phoneIndexValue(parsed.seg, parsed.uf, name, c.id));
+              }
+            }
+          }
+
+          const normalized = { ...current, contatos: [] };
+          const tx = client.multi();
+          tx.set(cityKey(seg, uf, cityName), JSON.stringify(normalized));
+          tx.hset(stateSummaryKey(seg, uf), cityName, JSON.stringify(publicCitySummary(normalized)));
+          for (const phone of release) {
+            if (replacement.has(phone)) tx.hset(PHONE_INDEX_KEY, phone, replacement.get(phone));
+            else tx.hdel(PHONE_INDEX_KEY, phone);
+          }
+          await execMultiOrThrow(tx, "esvaziar cidade");
+          return { city: normalized, removed: contacts.length };
+        }, { ttl: 30000, retries: 160 });
+      }, { ttl: 45000, retries: 200 });
+
+      res.status(200).json({ ok: true, removedCount: output.removed, citySummary: publicCitySummary(output.city) });
+      return;
+    }
+
     if (action === "add_seller") {
       requireAdmin(meta, req);
       const name = normalizeName(body.name);
