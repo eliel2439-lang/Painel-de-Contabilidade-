@@ -40,6 +40,9 @@ function lerFrase(texto, sellers) {
   return { client: o.client, phone: o.phone || "", saleValue: o.value ? String(o.value) : "", seller, forma, prazo: maisDias(todayISO(), o.prazo || 10), rate: o.commissionPct ?? 50, faltou: o.faltou.filter((x) => x !== "o serviço") };
 }
 
+// Só dá para saber que o cliente não pagou quando a venda tem projeto no Gestão 360.
+const esperaCliente = (s) => (s?.origem === "g360" ? !s.clientePagou : !!s?.andamento && !s.andamento.pago);
+
 function derive(data) {
   const sales = Array.isArray(data?.sales) ? data.sales : [];
   const installments = Array.isArray(data?.installments) ? data.installments : [];
@@ -313,7 +316,7 @@ function QuickSale({ onRead }) {
 
 function PayRow({ x, today, onPay, onOpen }) {
   const [confirma, setConfirma] = useState(false); const [saving, setSaving] = useState(false); const [error, setError] = useState("");
-  const espera = x.sale?.origem === "g360" && !x.sale?.clientePagou;
+  const espera = esperaCliente(x.sale);
   const dias = Math.round((new Date(`${x.dueDate}T12:00:00`) - new Date(`${today}T12:00:00`)) / 864e5);
   const [txt, cor] = espera ? [dias < 0 ? "Cliente ainda não pagou" : `Cliente paga em ${dateBR(x.dueDate).slice(0, 5)}`, "#7aa2c9"] : dias < 0 ? [`Venceu há ${-dias} ${dias === -1 ? "dia" : "dias"}`, "#e0736a"] : dias === 0 ? ["Pagar hoje", "#e0a458"] : [`Em ${dias} ${dias === 1 ? "dia" : "dias"}`, "#4f9d69"];
   const pagar = async () => { if (saving) return; setSaving(true); setError(""); try { await onPay({ installmentId: x.id, amount: x.remaining, paidAt: today, method: "Pix", notes: "" }); } catch (e) { setError(String(e?.message || e)); setSaving(false); setConfirma(false); } };
@@ -329,7 +332,7 @@ function PayRow({ x, today, onPay, onOpen }) {
 
 function PayList({ installments, today, onPay, onOpen }) {
   const [tudo, setTudo] = useState(false);
-  const peso = (x) => (x.sale?.origem === "g360" && !x.sale?.clientePagou ? 1 : 0);
+  const peso = (x) => (esperaCliente(x.sale) ? 1 : 0);
   const l = installments.filter((x) => x.sale && x.sale.status !== "cancelled" && x.remaining > 0.005).sort((a, b) => peso(a) - peso(b) || String(a.dueDate).localeCompare(String(b.dueDate)));
   const soma = (f) => l.filter(f).reduce((s, x) => s + x.remaining, 0);
   const vencido = soma((x) => !peso(x) && x.dueDate < today), hoje = soma((x) => !peso(x) && x.dueDate === today), frente = soma((x) => peso(x) || x.dueDate > today);
@@ -379,8 +382,78 @@ export function AdminCommissionsView({ data, sellers, onBack, onSaveSale, onPay,
   </div>;
 }
 
-export function SellerCommissionsView({ data, onBack, loading, onRefresh, backLabel = "voltar ao estado" }) {
-  const d=useMemo(()=>derive(data),[data]); const seller=data?.seller||d.sales[0]?.seller||"Vendedor"; const [calMonth,setCalMonth]=useState(monthISO()); const [selectedDay,setSelectedDay]=useState(todayISO());
-  const today=todayISO(), month=today.slice(0,7), year=today.slice(0,4); const active=d.sales.filter(s=>s.status!=="cancelled"); const soldMonth=active.filter(s=>s.saleDate?.startsWith(month)).reduce((a,x)=>a+n(x.saleValue),0); const soldYear=active.filter(s=>s.saleDate?.startsWith(year)).reduce((a,x)=>a+n(x.saleValue),0); const soldAll=active.reduce((a,x)=>a+n(x.saleValue),0); const commMonth=active.filter(s=>s.saleDate?.startsWith(month)).reduce((a,x)=>a+n(x.commissionValue),0); const commAll=active.reduce((a,x)=>a+n(x.commissionValue),0); const received=d.payments.reduce((a,x)=>a+n(x.amount),0); const open=d.installments.filter(x=>x.sale?.status!=="cancelled").reduce((a,x)=>a+x.remaining,0); const overdue=d.installments.filter(x=>x.sale?.status!=="cancelled"&&x.status==="overdue").reduce((a,x)=>a+x.remaining,0); const next=d.installments.filter(x=>x.sale?.status!=="cancelled"&&x.status!=="paid"&&x.dueDate>=today).sort((a,b)=>a.dueDate.localeCompare(b.dueDate))[0]; const dayItems=d.installments.filter(x=>x.dueDate===selectedDay);
-  return <div><div className="flex items-center justify-between gap-3 flex-wrap mb-5"><div><button onClick={onBack} className="flex items-center gap-1 text-sm text-slate-400 mb-2"><ChevronLeft size={15}/> {backLabel}</button><div className="flex items-center gap-2"><Wallet size={21} className="text-[#e0a458]"/><h2 className="text-xl font-semibold">Minhas Comissões</h2></div><div className="text-sm text-[#e0a458] font-semibold mt-1">{seller}</div></div><button onClick={onRefresh} className="px-3 py-2 rounded-lg text-xs" style={{border:"1px solid #2c3444"}}>{loading?"atualizando…":"Atualizar"}</button></div><div className="grid grid-cols-2 md:grid-cols-3 xl:grid-cols-6 gap-3 mb-5"><SummaryCard label="Vendido este mês" value={money(soldMonth)} accent="#4f9d69"/><SummaryCard label="Vendido este ano" value={money(soldYear)}/><SummaryCard label="Total vendido" value={money(soldAll)}/><SummaryCard label="Quantidade de vendas" value={String(active.length)} /><SummaryCard label="Comissão gerada no mês" value={money(commMonth)} accent="#e0a458"/><SummaryCard label="Comissão total gerada" value={money(commAll)}/><SummaryCard label="Já recebido" value={money(received)} accent="#4f9d69"/><SummaryCard label="Tenho a receber" value={money(open)} accent="#e0a458" sub={next?`Próximo: ${dateBR(next.dueDate)} · ${money(next.remaining)}`:"Nenhum pagamento futuro"}/><SummaryCard label="Comissões vencidas" value={money(overdue)} accent={overdue>0?"#e0736a":"#8b95a6"}/></div><div className="grid grid-cols-1 lg:grid-cols-[.8fr_1.2fr] gap-4"><div className="rounded-2xl p-4" style={{background:"#191d25",border:"1px solid #232a36"}}><div className="text-xs uppercase tracking-wider text-slate-500 mb-3">Meu calendário de pagamentos</div><CommissionCalendar installments={d.installments} month={calMonth} setMonth={setCalMonth} selectedDay={selectedDay} setSelectedDay={setSelectedDay}/>{dayItems.length>0&&<div className="mt-3 space-y-2">{dayItems.map(x=><div key={x.id} className="rounded-lg p-2" style={{background:"#10141a",border:"1px solid #2c3444"}}><div className="flex justify-between"><span className="text-xs font-semibold">{x.sale?.client}</span><StatusPill status={x.status}/></div><div className="text-[10px] text-slate-500 mt-1">Parcela {x.number} · {money(x.amount)} · saldo {money(x.remaining)}</div></div>)}</div>}</div><div className="rounded-2xl p-4" style={{background:"#191d25",border:"1px solid #232a36"}}><div className="text-xs uppercase tracking-wider text-slate-500 mb-3">Minhas vendas e comissões</div><div className="space-y-2 max-h-[620px] overflow-y-auto">{d.sales.length===0?<div className="text-center text-sm text-slate-600 py-10">Ainda não há comissões cadastradas para você.</div>:d.sales.sort((a,b)=>String(b.saleDate).localeCompare(String(a.saleDate))).map(s=><div key={s.id} className="rounded-xl p-3" style={{background:"#14181f",border:"1px solid #2c3444"}}><div className="flex justify-between gap-2"><div><div className="font-semibold text-slate-100">{s.client}</div><div className="text-[10px] text-slate-500">Venda {dateBR(s.saleDate)} · {money(s.saleValue)}</div></div><div className="text-right"><div className="mono text-sm text-[#e0a458]">{money(s.commissionValue)}</div><div className="text-[9px] text-slate-500">comissão</div></div></div><div className="mt-2 space-y-1">{s.installments.map(x=><div key={x.id} className="flex justify-between items-center text-[10px] rounded-lg px-2 py-1.5" style={{background:"#10141a"}}><span>Parcela {x.number} · {dateBR(x.dueDate)} · {money(x.amount)}</span><StatusPill status={x.status}/></div>)}</div><div className="text-[10px] text-slate-500 mt-2">Recebido {money(s.paid)} · a receber {money(s.open)}</div></div>)}</div></div></div></div>;
+const diaMes = (iso) => dateBR(iso).slice(0, 5);
+const MESES = ["jan", "fev", "mar", "abr", "mai", "jun", "jul", "ago", "set", "out", "nov", "dez"];
+
+function Bloco({ titulo, children }) {
+  return <section className="rounded-2xl p-4 min-w-0" style={{ background: "#191d25", border: "1px solid #232a36" }}><h3 className="text-base font-semibold text-slate-100 mb-1">{titulo}</h3>{children}</section>;
+}
+function VerMais({ total, limite, tudo, setTudo }) {
+  return total > limite ? <button onClick={() => setTudo(!tudo)} className="w-full mt-2 py-3 rounded-lg text-sm text-slate-300" style={{ border: "1px solid #2c3444" }}>{tudo ? "Mostrar menos" : `Ver todos (${total})`}</button> : null;
+}
+
+// O que dizer ao vendedor sobre uma comissão que ainda não foi paga.
+function situacao(x, today) {
+  if (esperaCliente(x.sale)) return ["Aguardando o cliente pagar", "#7aa2c9"];
+  if (x.dueDate < today) return [`Atrasada desde ${diaMes(x.dueDate)}`, "#e0736a"];
+  if (x.dueDate === today) return [x.sale?.clientePagou ? "Cliente pagou, você recebe hoje" : "Você recebe hoje", "#e0a458"];
+  return [`Você recebe em ${diaMes(x.dueDate)}`, "#8fd3a6"];
+}
+
+function ClienteDoVendedor({ s, today }) {
+  const a = s.andamento, abertas = s.installments.filter((x) => x.remaining > 0.005).map((x) => ({ ...x, sale: s }));
+  const varias = s.installments.length > 1;
+  return <div className="border-t py-3.5" style={{ borderColor: "#232a36" }}>
+    <div className="flex items-start justify-between gap-3"><div className="text-base font-semibold text-slate-100 min-w-0 break-words">{s.client}</div><div className="mono text-base font-bold text-slate-100 shrink-0">{money(abertas.length ? s.open : s.commissionValue)}</div></div>
+    {a && <div className="mt-2">
+      <div className="flex gap-1" role="img" aria-label={`${a.feitas} de ${a.total} etapas prontas`}>{Array.from({ length: a.total }, (_, i) => <span key={i} className="h-1.5 flex-1 rounded-full" style={{ background: i < a.feitas ? "#4f9d69" : i === a.feitas ? "#e0a458" : "#2c3444" }} />)}</div>
+      <div className="text-sm text-slate-300 mt-2">{a.pausado ? "Pausado em" : "Etapa:"} <b className="text-slate-100">{a.etapa}</b> <span className="text-slate-400">· {a.feitas} de {a.total}{a.entregue ? " · entregue" : a.prazo ? ` · entrega prevista ${diaMes(a.prazo)}` : ""}</span></div>
+    </div>}
+    <div className="mt-1.5 space-y-1">{abertas.length === 0 ? <div className="text-sm font-semibold" style={{ color: "#8fd3a6" }}>Comissão recebida</div> : abertas.map((x) => { const [t, c] = situacao(x, today); return <div key={x.id} className="text-sm font-semibold flex justify-between gap-3" style={{ color: c }}><span>{varias ? `${x.number}ª parte: ` : ""}{t}</span>{varias && <span className="mono text-slate-300 shrink-0">{money(x.remaining)}</span>}</div>; })}</div>
+  </div>;
+}
+
+export function SellerCommissionsView({ data, onBack, loading, onRefresh, backLabel = "voltar ao estado", portal = false }) {
+  const d = useMemo(() => derive(data), [data]);
+  const [tudo, setTudo] = useState(false); const [todosPagos, setTodosPagos] = useState(false);
+  const today = todayISO();
+  // Voltou para a tela: busca de novo, para a etapa estar sempre atual.
+  const atualiza = React.useRef(onRefresh); atualiza.current = onRefresh;
+  useEffect(() => { let ult = Date.now(); const f = () => { if (document.visibilityState === "visible" && Date.now() - ult > 30000) { ult = Date.now(); atualiza.current?.(); } }; document.addEventListener("visibilitychange", f); return () => document.removeEventListener("visibilitychange", f); }, []);
+
+  const ativas = d.sales.filter((s) => s.status !== "cancelled");
+  const saleById = Object.fromEntries(d.sales.map((s) => [s.id, s]));
+  const abertas = d.installments.filter((x) => x.sale && x.sale.status !== "cancelled" && x.remaining > 0.005).sort((a, b) => String(a.dueDate).localeCompare(String(b.dueDate)));
+  const soma = (l) => l.reduce((t, x) => t + x.remaining, 0);
+  const aReceber = soma(abertas), atrasado = soma(abertas.filter((x) => !esperaCliente(x.sale) && x.dueDate < today));
+  const recebido = d.payments.reduce((t, x) => t + n(x.amount), 0);
+  const futuras = abertas.filter((x) => x.dueDate >= today), prox = futuras.find((x) => !esperaCliente(x.sale)) || futuras[0];
+
+  const peso = (s) => { const l = s.installments.filter((x) => x.remaining > 0.005); if (!l.length) return 3; if (esperaCliente(s)) return 2; return l.some((x) => x.dueDate <= today) ? 0 : 1; };
+  const data1 = (s) => s.installments.find((x) => x.remaining > 0.005)?.dueDate || s.andamento?.prazo || "9999";
+  const clientes = ativas.filter((s) => s.open > 0.005 || (s.andamento && s.andamento.feitas < s.andamento.total)).sort((a, b) => peso(a) - peso(b) || String(data1(a)).localeCompare(String(data1(b))));
+
+  const instSale = Object.fromEntries(d.installments.map((x) => [x.id, x.saleId]));
+  const pagos = [...d.payments].sort((a, b) => String(b.paidAt).localeCompare(String(a.paidAt)));
+  const meses = Array.from({ length: 6 }, (_, i) => { const m = addMonths(`${today.slice(0, 7)}-01`, i - 5).slice(0, 7), l = ativas.filter((s) => s.saleDate?.startsWith(m)); return { m, q: l.length, c: l.reduce((t, s) => t + n(s.commissionValue), 0) }; });
+  const maior = Math.max(1, ...meses.map((x) => x.q)), ganho = ativas.reduce((t, s) => t + n(s.commissionValue), 0);
+  const cartoes = [
+    ["A receber", money(aReceber), atrasado > 0 ? `${money(atrasado)} em atraso` : "", "#e0a458", atrasado > 0 ? "#e0736a" : "#8b95a6"],
+    ["Próximo pagamento", prox ? money(prox.remaining) : "—", prox ? (prox.dueDate === today && !esperaCliente(prox.sale) ? "hoje" : `${esperaCliente(prox.sale) ? "previsto para" : "dia"} ${diaMes(prox.dueDate)}`) : "sem data marcada", "#7aa2c9", "#8b95a6"],
+    ["Já recebi", money(recebido), "", "#4f9d69", "#8b95a6"],
+  ];
+  return <div>
+    <div className="flex items-center justify-between gap-3 mb-4"><div>{!portal && <button onClick={onBack} className="flex items-center gap-1 text-sm text-slate-400 mb-2"><ChevronLeft size={15} /> {backLabel}</button>}<div className="flex items-center gap-2"><Wallet size={21} className="text-[#e0a458]" /><h2 className="text-xl font-semibold">Minhas comissões</h2></div></div><button onClick={onRefresh} className="px-4 py-2.5 rounded-lg text-sm shrink-0" style={{ border: "1px solid #2c3444" }}>{loading ? "Atualizando…" : "Atualizar"}</button></div>
+    <div className="grid grid-cols-2 md:grid-cols-3 gap-3 mb-4">{cartoes.map(([t, v, sub, c, cs], i) => <div key={t} className={`rounded-2xl px-4 py-3.5 min-w-0 ${i === 0 ? "col-span-2 md:col-span-1" : ""}`} style={{ background: "#191d25", border: "1px solid #232a36", borderTop: `3px solid ${c}` }}><div className="text-sm text-slate-400">{t}</div><div className={`mono font-bold text-slate-50 mt-0.5 ${i === 0 ? "text-2xl" : "text-lg sm:text-2xl"}`}>{v}</div>{sub && <div className="text-sm mt-0.5" style={{ color: cs }}>{sub}</div>}</div>)}</div>
+    <div className="grid grid-cols-1 lg:grid-cols-[1.25fr_.75fr] gap-4 items-start">
+      <Bloco titulo="Meus clientes">{clientes.length === 0 ? <div className="text-sm text-slate-400 py-6 text-center">{ativas.length ? "Nenhum cliente em andamento agora." : "Suas vendas vão aparecer aqui."}</div> : (tudo ? clientes : clientes.slice(0, 6)).map((s) => <ClienteDoVendedor key={s.id} s={s} today={today} />)}<VerMais total={clientes.length} limite={6} tudo={tudo} setTudo={setTudo} /></Bloco>
+      <div className="grid gap-4 min-w-0">
+        <Bloco titulo="Minhas vendas por mês">
+          <div className="flex items-end gap-2 mt-3" style={{ height: 130 }}>{meses.map((x) => <div key={x.m} className="flex-1 h-full flex flex-col justify-end items-center min-w-0" title={`${x.q} ${x.q === 1 ? "venda" : "vendas"}, ${money(x.c)} de comissão`}><div className="mono text-sm font-bold text-slate-100 mb-1">{x.q || ""}</div><div className="w-full rounded-t" style={{ maxWidth: 34, height: x.q ? Math.max(8, x.q / maior * 78) : 3, background: x.q ? "#e0a458" : "#2c3444" }} /><div className="text-xs text-slate-400 mt-1.5">{MESES[Number(x.m.slice(5)) - 1]}</div></div>)}</div>
+          <div className="flex justify-between gap-3 border-t mt-3 pt-3 text-sm" style={{ borderColor: "#232a36" }}><span className="text-slate-400">{ativas.length} {ativas.length === 1 ? "venda" : "vendas"} no total</span><span className="text-slate-300">Comissão <b className="mono text-slate-100">{money(ganho)}</b></span></div>
+        </Bloco>
+        <Bloco titulo="O que já recebi">{pagos.length === 0 ? <div className="text-sm text-slate-400 py-4">Nenhum pagamento registrado ainda.</div> : (todosPagos ? pagos : pagos.slice(0, 5)).map((p) => <div key={p.id} className="flex items-center justify-between gap-3 border-t py-3" style={{ borderColor: "#232a36" }}><div className="min-w-0"><div className="text-sm font-semibold text-slate-100 break-words">{saleById[p.saleId || instSale[p.installmentId]]?.client || "Cliente"}</div><div className="text-sm text-slate-400">{dateBR(p.paidAt)}{p.method ? ` · ${p.method}` : ""}</div></div><div className="mono text-sm font-bold shrink-0" style={{ color: "#8fd3a6" }}>{money(p.amount)}</div></div>)}<VerMais total={pagos.length} limite={5} tudo={todosPagos} setTudo={setTodosPagos} /></Bloco>
+      </div>
+    </div>
+  </div>;
 }

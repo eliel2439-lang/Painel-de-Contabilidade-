@@ -744,8 +744,10 @@ function commissionPayload(meta, store, sellerId = null, includeAudit = false) {
     ...sale,
     seller: sellerById(meta, sale.sellerId)?.name || sale.sellerName || "Vendedor removido",
   }));
+  // O vendedor não recebe as anotações internas.
+  const limpa = ({ notes, cancelReason, phone, ...x }) => x;
   return {
-    sales, installments: store.installments || [], payments: store.payments || [],
+    sales: sellerId ? sales.map(limpa) : sales, installments: store.installments || [], payments: sellerId ? (store.payments || []).map(limpa) : (store.payments || []),
     audit: includeAudit ? (store.audit || []) : [],
     seller: seller?.name || "", updatedAt: now(),
   };
@@ -1998,11 +2000,13 @@ export default async function handler(req, res) {
           const { gravar, resposta } = planoVenda({ item, vendedor: achaVendedor(meta.vendedoresInfo, item.seller), atual, vendas: store.sales, agora: now() });
           if (gravar) {
             const tx = client.multi();
-            tx.hset(COMMISSION_SALES_KEY, id, JSON.stringify(gravar.sale));
+            tx.hset(COMMISSION_SALES_KEY, gravar.sale.id, JSON.stringify(gravar.sale));
             for (const r of gravar.remover) tx.hdel(COMMISSION_INSTALLMENTS_KEY, r);
             for (const p of gravar.installments) tx.hset(COMMISSION_INSTALLMENTS_KEY, p.id, JSON.stringify(p));
-            appendCommissionAudit(client, tx, { ...commissionAuditEvent(gravar.acao, "sale", id, atual.sale, gravar.sale, "Gestão 360"), actor: "gestao-360" });
+            if (gravar.acao) appendCommissionAudit(client, tx, { ...commissionAuditEvent(gravar.acao, "sale", id, atual.sale, gravar.sale, "Gestão 360"), actor: "gestao-360" });
             await execMultiOrThrow(tx, "comissão do Gestão 360");
+            const pos = store.sales.findIndex((x) => x.id === gravar.sale.id);
+            if (pos >= 0) store.sales[pos] = gravar.sale; else store.sales.push(gravar.sale);
           }
           out[item.id] = resposta;
         }
@@ -3115,7 +3119,7 @@ export default async function handler(req, res) {
           commissionRate, commissionManual, commissionValue: moneyFromCents(commissionValueCents), notes,
           status: before?.status === "cancelled" ? "cancelled" : "active",
           createdAt: before?.createdAt || ts, updatedAt: ts, version: num(before?.version || 0) + 1,
-          forma: sanitizeCommissionText(body.forma ?? before?.forma, 60) || undefined, origem: before?.origem, clientePagou: before?.clientePagou,
+          forma: sanitizeCommissionText(body.forma ?? before?.forma, 60) || undefined, origem: before?.origem, clientePagou: before?.clientePagou, andamento: before?.andamento,
         };
         const tx = client.multi();
         tx.hset(COMMISSION_SALES_KEY, id, JSON.stringify(sale));

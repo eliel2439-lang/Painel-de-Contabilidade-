@@ -1385,7 +1385,7 @@ export default function PainelProspeccao() {
             loading={commissionLoading}
             onBack={sairDoPainel}
             onRefresh={() => carregarComissoes()}
-            backLabel="sair do portal"
+            portal
           />
         </div>
       </div>
