@@ -3,6 +3,7 @@ import { gzip, gunzipSync } from "node:zlib";
 import { promisify } from "node:util";
 import { createHmac, randomUUID, timingSafeEqual } from "node:crypto";
 import { NEGOCIO } from "../lib/negocio.js";
+import { assinaturaValida, achaVendedor, planoVenda } from "../lib/comissao-g360.js";
 import { agregaDia, agregaSemana, semanaDe, diaMais as relDiaMais, comRotulos } from "../lib/relatorio-dados.js";
 import { pdfDia, pdfSemana, pdfTeste, pdfRevisao, pdfManha } from "../lib/relatorio-pdf.js";
 export const config = { maxDuration: 60 };
@@ -1977,6 +1978,40 @@ export default async function handler(req, res) {
     const body = typeof req.body === "string" ? jsonParse(req.body, {}) : (req.body || {});
     const action = String(body.action || "");
 
+    // Comissões vindas dos projetos do Gestão 360 (de servidor para servidor, com assinatura).
+    if (action === "g360_comissoes") {
+      const texto = String(body.itens || "");
+      if (texto.length > 400000 || !assinaturaValida(process.env.REDIS_URL, body.ts, texto, body.sig)) { res.status(401).json({ error: "assinatura inválida" }); return; }
+      const itens = jsonParse(texto, []);
+      const respostas = await withLock(client, COMMISSION_LOCK_KEY, async () => {
+        await ensureNotMaintenance(client);
+        const store = await readCommissionStore(client, null, false);
+        const out = {};
+        for (const item of (Array.isArray(itens) ? itens : []).slice(0, 200)) {
+          const id = "g360_" + String(item?.id || "").replace(/[^\w-]/g, "").slice(0, 80);
+          if (id === "g360_") continue;
+          const atual = {
+            sale: store.sales.find((x) => x.id === id) || null,
+            installments: store.installments.filter((x) => x.saleId === id),
+            payments: store.payments.filter((x) => x.saleId === id),
+          };
+          const { gravar, resposta } = planoVenda({ item, vendedor: achaVendedor(meta.vendedoresInfo, item.seller), atual, vendas: store.sales, agora: now() });
+          if (gravar) {
+            const tx = client.multi();
+            tx.hset(COMMISSION_SALES_KEY, id, JSON.stringify(gravar.sale));
+            for (const r of gravar.remover) tx.hdel(COMMISSION_INSTALLMENTS_KEY, r);
+            for (const p of gravar.installments) tx.hset(COMMISSION_INSTALLMENTS_KEY, p.id, JSON.stringify(p));
+            appendCommissionAudit(client, tx, { ...commissionAuditEvent(gravar.acao, "sale", id, atual.sale, gravar.sale, "Gestão 360"), actor: "gestao-360" });
+            await execMultiOrThrow(tx, "comissão do Gestão 360");
+          }
+          out[item.id] = resposta;
+        }
+        return out;
+      }, { ttl: 30000, retries: 160 });
+      res.status(200).json({ ok: true, respostas });
+      return;
+    }
+
     if (action === "login_admin") {
       const ip = String(req.headers?.["x-forwarded-for"] || req.headers?.["x-real-ip"] || "unknown").split(",")[0].trim().slice(0, 120);
       const ipHash = createHmac("sha256", SESSION_SECRET_SERVER).update(ip).digest("hex").slice(0, 24);
@@ -3080,6 +3115,7 @@ export default async function handler(req, res) {
           commissionRate, commissionManual, commissionValue: moneyFromCents(commissionValueCents), notes,
           status: before?.status === "cancelled" ? "cancelled" : "active",
           createdAt: before?.createdAt || ts, updatedAt: ts, version: num(before?.version || 0) + 1,
+          forma: sanitizeCommissionText(body.forma ?? before?.forma, 60) || undefined, origem: before?.origem, clientePagou: before?.clientePagou,
         };
         const tx = client.multi();
         tx.hset(COMMISSION_SALES_KEY, id, JSON.stringify(sale));
