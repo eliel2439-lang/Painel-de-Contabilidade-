@@ -1,7 +1,7 @@
 import Redis from "ioredis";
 import { gzip, gunzipSync } from "node:zlib";
 import { promisify } from "node:util";
-import { createHmac, randomUUID, timingSafeEqual } from "node:crypto";
+import { createHash, createHmac, randomBytes, randomUUID, timingSafeEqual } from "node:crypto";
 import { NEGOCIO } from "../lib/negocio.js";
 import { assinaturaValida, assinaturaGrupo, achaVendedor, planoVenda } from "../lib/comissao-g360.js";
 import { agregaDia, agregaSemana, semanaDe, diaMais as relDiaMais, comRotulos } from "../lib/relatorio-dados.js";
@@ -1053,6 +1053,21 @@ function requireAdmin(meta, req) {
   }
   return s;
 }
+// Acesso próprio do robô (WhatsApp principal): uma chave sorteada, criada só com o Acesso 1 aberto. O servidor guarda apenas a
+// impressão dela. Serve somente para lançar o grupo Financeiro e as solicitações; não abre contatos, telas nem senhas.
+// Continua valendo depois do "Sair" e cai quando a versão da senha do Acesso 1 muda.
+const ROBO_KEYS = `${ROOT}:robo:chaves`;
+const roboHash = (k) => createHash("sha256").update(String(k)).digest("hex");
+async function roboOk(client, meta, req) {
+  const k = String(req.headers?.["x-robo"] || "");
+  if (!/^[A-Za-z0-9_-]{43}$/.test(k)) return false;
+  const reg = jsonParse(await client.hget(ROBO_KEYS, roboHash(k)), null);
+  return Boolean(reg) && reg.v === (meta.adminVersion || 1);
+}
+async function requireAdminOuRobo(client, meta, req) {
+  if (await roboOk(client, meta, req)) return;
+  requireAdmin(meta, req);
+}
 function requireSellerGate(meta, req) {
   const s = validateSession(meta, req);
   if (!s || s.type !== "seller") {
@@ -1819,6 +1834,14 @@ export default async function handler(req, res) {
         return;
       }
 
+      // Só o que o robô precisa para lançar as solicitações: vendedores e resultados.
+      if (mode === "lancador") {
+        await requireAdminOuRobo(client, meta, req);
+        const d = await bootstrap(client, meta, { type: "admin" });
+        res.status(200).json({ data: { vendedores: d.vendedores, resultadosProspeccao: d.resultadosProspeccao }, session: { type: "admin" } });
+        return;
+      }
+
       if (mode === "state") {
         const seg = String(req.query?.seg || "");
         const uf = String(req.query?.uf || "").toUpperCase();
@@ -2053,8 +2076,17 @@ export default async function handler(req, res) {
 
     // Grupo "Financeiro" do WhatsApp principal: a extensão manda o que o dono escreveu; o Gestão 360 entende e lança.
     // Aqui só se confere o Acesso 1, passa as comissões em aberto e marca as que ele disser que pagou.
-    if (action === "g360_grupo") {
+    if (action === "robo_chave") {
       requireAdmin(meta, req);
+      const chave = randomBytes(32).toString("base64url"), todas = Object.entries((await client.hgetall(ROBO_KEYS)) || {}).map(([h, v]) => [h, num(jsonParse(v, {})?.em)]).sort((a, b) => b[1] - a[1]);
+      if (todas.length >= 5) await client.hdel(ROBO_KEYS, ...todas.slice(4).map((x) => x[0]));
+      await client.hset(ROBO_KEYS, roboHash(chave), JSON.stringify({ em: now(), v: meta.adminVersion || 1 }));
+      res.status(200).json({ ok: true, chave });
+      return;
+    }
+
+    if (action === "g360_grupo") {
+      await requireAdminOuRobo(client, meta, req);
       const txtMsg = String(body.texto || "").trim().slice(0, 1500), idMsg = String(body.id || "").replace(/[^\w.|:-]/g, "").slice(0, 120);
       if (!txtMsg || !idMsg) { res.status(400).json({ error: "faltou a mensagem" }); return; }
       const store = await readCommissionStore(client, null, false);
@@ -3132,7 +3164,7 @@ export default async function handler(req, res) {
     }
 
     if (action === "save_conversion") {
-      requireAdmin(meta, req);
+      await requireAdminOuRobo(client, meta, req);
       const seller = sellerByName(meta, body.seller || "");
       const day = String(body.day || "");
       if (!seller) { res.status(404).json({ error: "vendedor não encontrado" }); return; }
