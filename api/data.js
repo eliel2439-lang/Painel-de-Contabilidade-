@@ -5,6 +5,7 @@ import { createHash, createHmac, randomBytes, randomUUID, timingSafeEqual } from
 import { NEGOCIO } from "../lib/negocio.js";
 import { assinaturaValida, assinaturaGrupo, achaVendedor, planoVenda } from "../lib/comissao-g360.js";
 import { agregaDia, agregaSemana, semanaDe, diaMais as relDiaMais, comRotulos } from "../lib/relatorio-dados.js";
+import { pdfDono } from "../lib/relatorio-dono.js";
 import { pdfDia, pdfSemana, pdfTeste, pdfRevisao, pdfManha } from "../lib/relatorio-pdf.js";
 export const config = { maxDuration: 60 };
 
@@ -204,7 +205,7 @@ async function grupoIA(texto, ctx, vendedores) {
           "{\"tipo\":\"tempo\",\"cliente\",\"etapa\",\"minutos\",\"data\"} horas trabalhadas. " +
           "{\"tipo\":\"etapa\",\"cliente\",\"etapa\"} uma etapa ficou pronta; etapa é uma de: reuniao, contrato, formulario, site1 (primeira versão), reformulacao, aprovacao, noar, google, entrega. " +
           "{\"tipo\":\"prazo\",\"cliente\",\"data\"} mudou a entrega. {\"tipo\":\"pausa\",\"cliente\",\"pausar\":true|false}. " +
-          "{\"tipo\":\"pergunta\",\"q\":\"atrasados|receber|pagar|resumo|cliente\",\"cliente\"}. {\"tipo\":\"cancela\"} desfazer o último. {\"tipo\":\"ajuda\"}. " +
+          "{\"tipo\":\"pergunta\",\"q\":\"atrasados|receber|pagar|resumo|cliente|pdf_manha (pediu o relatório em PDF)|pdf_noite (pediu o PDF de como foi o dia)\",\"cliente\"}. {\"tipo\":\"cancela\"} desfazer o último. {\"tipo\":\"ajuda\"}. " +
           "Regras: datas em AAAA-MM-DD; valor como número. Nunca invente cliente, valor, vendedor ou data: o que ele não disse fica de fora do objeto, e o sistema pergunta. " +
           "Se o nome falado for claramente um dos clientes da lista com erro de escrita, use o nome da lista; na dúvida, use o que ele escreveu. " +
           "Se houver pergunta_pendente e a mensagem responder a ela, devolva a ação pendente completa. Plano, dúvida, conversa solta ou algo que ainda não aconteceu não é lançamento: devolva {\"acoes\":[]}. " +
@@ -1064,6 +1065,25 @@ async function roboOk(client, meta, req) {
   const reg = jsonParse(await client.hget(ROBO_KEYS, roboHash(k)), null);
   return Boolean(reg) && reg.v === (meta.adminVersion || 1);
 }
+// Comissões ainda não pagas, no formato que o Gestão 360 usa.
+async function comissoesAbertas(client, meta) {
+  const store = await readCommissionStore(client, null, false), pagoPor = {}, l = [];
+  for (const p of store.payments) pagoPor[p.installmentId] = (pagoPor[p.installmentId] || 0) + moneyCents(p.amount);
+  for (const i of store.installments) {
+    const v = store.sales.find((x) => x.id === i.saleId), falta = moneyCents(i.amount) - (pagoPor[i.id] || 0);
+    if (!v || v.status === "cancelled" || falta <= 0) continue;
+    l.push({ inst: i.id, saleId: v.id, number: num(i.number) || 1, seller: sellerById(meta, v.sellerId)?.name || v.sellerName || "", client: v.client, amount: moneyFromCents(falta), due: String(i.dueDate || ""),
+      espera: v.origem === "g360" ? !v.clientePagou : Boolean(v.andamento && !v.andamento.pago) });
+  }
+  return l;
+}
+async function chamaGestao(p) {
+  const ts = Date.now(), t = JSON.stringify(p);
+  const r = await fetch(process.env.GESTAO_URL || "https://gest-o-360-cyan.vercel.app/api/robo", { method: "POST", headers: { "Content-Type": "application/json" }, signal: AbortSignal.timeout(45000), body: JSON.stringify({ ts, pedido: t, sig: assinaturaGrupo(process.env.REDIS_URL, ts, t) }) });
+  const d = await r.json().catch(() => null);
+  if (!r.ok || !d?.ok) { const e = new Error("o Gestão 360 não respondeu agora"); e.statusCode = 502; throw e; }
+  return d;
+}
 async function requireAdminOuRobo(client, meta, req) {
   if (await roboOk(client, meta, req)) return;
   requireAdmin(meta, req);
@@ -1842,6 +1862,20 @@ export default async function handler(req, res) {
         return;
       }
 
+      // PDF diário do dono: financeiro e projetos. ?mode=g360_pdf&tipo=manha|noite (formato=base64 para a extensão)
+      if (mode === "g360_pdf") {
+        await requireAdminOuRobo(client, meta, req);
+        const tipo = String(req.query.tipo || "") === "noite" ? "noite" : "manha";
+        const { r } = await chamaGestao({ relatorio: tipo, comissoes: await comissoesAbertas(client, meta) });
+        const pdf = await pdfDono(r), nome = `${tipo === "noite" ? "Fechamento do dia" : "Relatório da manhã"} ${r.hoje.slice(8)}-${r.hoje.slice(5, 7)}.pdf`;
+        if (String(req.query.formato || "") === "base64") { res.status(200).json({ ok: true, nome, curto: r.curto, base64: pdf.toString("base64") }); return; }
+        res.setHeader("Content-Type", "application/pdf");
+        res.setHeader("Cache-Control", "no-store");
+        res.setHeader("Content-Disposition", `inline; filename*=UTF-8''${encodeURIComponent(nome)}`);
+        res.status(200).send(pdf);
+        return;
+      }
+
       if (mode === "state") {
         const seg = String(req.query?.seg || "");
         const uf = String(req.query?.uf || "").toUpperCase();
@@ -2089,26 +2123,10 @@ export default async function handler(req, res) {
       await requireAdminOuRobo(client, meta, req);
       const txtMsg = String(body.texto || "").trim().slice(0, 1500), idMsg = String(body.id || "").replace(/[^\w.|:-]/g, "").slice(0, 120);
       if (!txtMsg || !idMsg) { res.status(400).json({ error: "faltou a mensagem" }); return; }
-      const store = await readCommissionStore(client, null, false);
-      const pagoPor = {};
-      for (const p of store.payments) pagoPor[p.installmentId] = (pagoPor[p.installmentId] || 0) + moneyCents(p.amount);
-      const comissoes = [];
-      for (const i of store.installments) {
-        const v = store.sales.find((x) => x.id === i.saleId), falta = moneyCents(i.amount) - (pagoPor[i.id] || 0);
-        if (!v || v.status === "cancelled" || falta <= 0) continue;
-        comissoes.push({ inst: i.id, saleId: v.id, number: num(i.number) || 1, seller: sellerById(meta, v.sellerId)?.name || v.sellerName || "", client: v.client, amount: moneyFromCents(falta), due: String(i.dueDate || ""),
-          espera: v.origem === "g360" ? !v.clientePagou : Boolean(v.andamento && !v.andamento.pago) });
-      }
+      const comissoes = await comissoesAbertas(client, meta);
       const pedido = { id: idMsg, alt: String(body.alt || "").replace(/[^\w.|:-]/g, "").slice(0, 120), t: num(body.t), texto: txtMsg, vendedores: activeSellers(meta).map((x) => x.name), comissoes, simular: body.simular === true };
-      const chama = async (p) => {
-        const ts = Date.now(), t = JSON.stringify(p);
-        const r = await fetch(process.env.GESTAO_URL || "https://gest-o-360-cyan.vercel.app/api/robo", { method: "POST", headers: { "Content-Type": "application/json" }, signal: AbortSignal.timeout(45000), body: JSON.stringify({ ts, pedido: t, sig: assinaturaGrupo(process.env.REDIS_URL, ts, t) }) });
-        const d = await r.json().catch(() => null);
-        if (!r.ok || !d?.ok) { const e = new Error("o Gestão 360 não respondeu agora"); e.statusCode = 502; throw e; }
-        return d;
-      };
-      let d = await chama(pedido);
-      if (d.ia) d = await chama({ ...pedido, acoes: await grupoIA(txtMsg, d.ia, pedido.vendedores), semIA: true });
+      let d = await chamaGestao(pedido);
+      if (d.ia) d = await chamaGestao({ ...pedido, acoes: await grupoIA(txtMsg, d.ia, pedido.vendedores), semIA: true });
       let resposta = String(d.resposta || "");
       if (!pedido.simular && (d.pagar?.length || d.desfazerPag?.length)) {
         const falhas = await withLock(client, COMMISSION_LOCK_KEY, async () => {
@@ -2137,7 +2155,7 @@ export default async function handler(req, res) {
         }, { ttl: 30000, retries: 160 });
         if (falhas.length) resposta += `\nAtenção: no painel não consegui marcar ${falhas.join(", ")}. Confira em Comissões.`;
       }
-      res.status(200).json({ ok: true, resposta, repetida: d.repetida === true, acoes: pedido.simular ? d.acoes : undefined });
+      res.status(200).json({ ok: true, resposta, pdf: d.pdf, repetida: d.repetida === true, acoes: pedido.simular ? d.acoes : undefined });
       return;
     }
 
