@@ -197,13 +197,13 @@ async function grupoIA(texto, ctx, vendedores) {
       body: JSON.stringify({ model: process.env.ANTHROPIC_MODEL_RESPOSTA || "claude-sonnet-5-5", max_tokens: 900,
         system: "O dono de uma agência de sites escreve num grupo de WhatsApp o que aconteceu, muitas vezes ditando por voz, com erros. Transforme a mensagem em lançamentos. " +
           "Responda só com JSON, sem mais nada: {\"acoes\":[...]}, na ordem em que aparecem. Tipos: " +
-          "{\"tipo\":\"venda\",\"cliente\",\"valor\",\"vendedor\",\"servico\":\"site|google|both\",\"pagamento\":\"entrega|avista|cartao|pix2|Pix em Nx\",\"prazo\":dias,\"comissao\":porcentagem,\"telefone\"} cliente novo fechou; se ele mesmo vendeu, vendedor é Eliel. " +
+          "{\"tipo\":\"venda\",\"cliente\",\"valor\",\"vendedor\",\"servico\":\"site|google|both (site e google)|instagram|site_ig (site e instagram)|google_ig (google e instagram)|todos (os três)\",\"pagamento\":\"entrega|avista|cartao|pix2|Pix em Nx\",\"prazo\":dias,\"comissao\":porcentagem,\"telefone\"} cliente novo fechou; se ele mesmo vendeu, vendedor é Eliel. " +
           "{\"tipo\":\"cliente_pagou\",\"cliente\",\"valor\",\"data\"} cliente pagou a agência. " +
           "{\"tipo\":\"recebimento\",\"cliente\",\"nome\":serviço,\"valor\",\"data\"} entrou dinheiro que não é de venda já lançada. " +
           "{\"tipo\":\"paguei_vendedor\",\"vendedor\",\"cliente\",\"tudo\":true|false,\"data\"} ele pagou comissão. " +
           "{\"tipo\":\"despesa\",\"nome\",\"valor\",\"data\",\"pago\":true|false,\"categoria\"} gasto; categoria só se combinar com uma da lista. " +
           "{\"tipo\":\"tempo\",\"cliente\",\"etapa\",\"minutos\",\"data\"} horas trabalhadas. " +
-          "{\"tipo\":\"etapa\",\"cliente\",\"etapa\"} uma etapa ficou pronta; etapa é uma de: reuniao, contrato, formulario, site1 (primeira versão), reformulacao, aprovacao, noar, google, entrega. " +
+          "{\"tipo\":\"etapa\",\"cliente\",\"etapa\"} uma etapa ficou pronta; etapa é uma de: reuniao, contrato, formulario, site1 (primeira versão), reformulacao, aprovacao, noar, google, instagram, entrega. " +
           "{\"tipo\":\"prazo\",\"cliente\",\"data\"} mudou a entrega. {\"tipo\":\"pausa\",\"cliente\",\"pausar\":true|false}. " +
           "{\"tipo\":\"pergunta\",\"q\":\"atrasados|receber|pagar|resumo|cliente|pdf_manha (pediu o relatório em PDF)|pdf_noite (pediu o PDF de como foi o dia)\",\"cliente\"}. {\"tipo\":\"cancela\"} desfazer o último. {\"tipo\":\"ajuda\"}. " +
           "Regras: datas em AAAA-MM-DD; valor como número. Nunca invente cliente, valor, vendedor ou data: o que ele não disse fica de fora do objeto, e o sistema pergunta. " +
