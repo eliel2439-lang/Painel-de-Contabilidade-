@@ -1902,7 +1902,7 @@ export default async function handler(req, res) {
           let pdf, nome = `Relatório de Metas ${dd}.pdf`, curto = "";
           if (antiga && !domingo) {
             const { r } = await chamaGestao({ relatorio: "manha", comissoes: await comissoesAbertas(client, meta) }); let p = null; try { const x = await montaProspeccao(client, meta, "", null); p = { env: x.equipe.reduce((a, v) => a + v.dia, 0), meta: x.equipe.reduce((a, v) => a + v.meta, 0), quando: quandoRel(x.ref, x.hoje) }; } catch (e) { console.error("empresa: prospecção", e); }
-            const doc = novoDoc("Relatório de Metas e da Empresa"); let erro = null; pdfMetas(rm, doc).catch((e) => { erro = e; }); pdfEmpresa(r, p, doc).catch((e) => { erro = e; }); await new Promise((z) => setTimeout(z, 0)); if (erro) throw erro; doc.d.end(); pdf = await doc.fim; nome = `Relatórios de Metas e da Empresa ${dd}.pdf`; curto = r.curto;
+            const doc = novoDoc("Relatório de Metas e da Empresa"); let erro = null; pdfMetas(rm, doc).catch((e) => { erro = e; }); pdfEmpresa(r, p, doc).catch((e) => { erro = e; }); await new Promise((z) => setTimeout(z, 0)); if (erro) throw erro; doc.d.end(); pdf = await doc.fim; nome = `Relatórios de Metas e da Empresa ${dd}.pdf`;   // sem texto: a extensão antiga manda o texto mesmo quando o PDF não sai
           } else pdf = await pdfMetas(rm);
           if (String(req.query.formato || "") === "base64") { res.status(200).json({ ok: true, nome, curto, base64: pdf.toString("base64") }); return; }
           res.setHeader("Content-Type", "application/pdf"); res.setHeader("Content-Disposition", `inline; filename*=UTF-8''${encodeURIComponent(nome)}`); res.status(200).send(pdf); return;
@@ -1915,7 +1915,7 @@ export default async function handler(req, res) {
           pdf = await pdfEmpresa(r, p); nome = `Relatório da Empresa ${r.hoje.slice(8)}-${r.hoje.slice(5, 7)}.pdf`;
         } catch (e) { console.error("relatório da empresa falhou", e); pdf = null; }
         if (!pdf) pdf = await pdfDono(r);
-        if (String(req.query.formato || "") === "base64") { res.status(200).json({ ok: true, nome, curto: r.curto, base64: pdf.toString("base64") }); return; }
+        if (String(req.query.formato || "") === "base64") { res.status(200).json({ ok: true, nome, curto: tipo === "manha" && !req.query.v ? "" : r.curto, base64: pdf.toString("base64") }); return; }
         res.setHeader("Content-Type", "application/pdf");
         res.setHeader("Cache-Control", "no-store");
         res.setHeader("Content-Disposition", `inline; filename*=UTF-8''${encodeURIComponent(nome)}`);
