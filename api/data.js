@@ -1897,11 +1897,20 @@ export default async function handler(req, res) {
         // Relatório automático: uma vez só por dia. Quem pede primeiro fica com ele por 20 min; depois de enviado (feito=1), ninguém mais manda.
         const inst = String(req.query.inst || "").replace(/\W/g, "").slice(0, 20);
         if (inst && (req.query.auto || req.query.feito)) {
-          const tp = ["metas", "noite"].includes(String(req.query.tipo)) ? String(req.query.tipo) : "manha", ch = `${RZ}:g360pdf:${new Date(Date.now() - 3 * 3600e3).toISOString().slice(0, 10)}:${tp}`;
+          const tp = ["metas", "noite", "prosp"].includes(String(req.query.tipo)) ? String(req.query.tipo) : "manha", ch = `${RZ}:g360pdf:${new Date(Date.now() - 3 * 3600e3).toISOString().slice(0, 10)}:${tp}`;
           if (req.query.feito) { await client.set(ch, "feito", "EX", 2 * 86400); res.status(200).json({ ok: true }); return; }
           if (!(await client.set(ch, inst, "EX", 1200, "NX"))) { const d = await client.get(ch); if (d === "feito") { res.status(200).json({ ok: true, jaSaiu: true }); return; } if (d && d !== inst) { res.status(200).json({ ok: true, ocupado: true }); return; } }
         }
-        // Relatório de Metas (7h, todos os dias). A extensão nova pede cada PDF; a antiga só sabe pedir um, então recebe os dois no mesmo arquivo.
+        // Relatório de Prospecção no Financeiro: o mesmo que saía no Gustavo11, agora pelo WhatsApp principal.
+        if (String(req.query.tipo || "") === "prosp") {
+          let vm = null; const x = await montaProspeccao(client, meta, "", null);
+          try { const { r } = await chamaGestao({ relatorio: "manha", comissoes: [] }); if (r.empresa && r.empresa.m === x.m) vm = r.empresa.vendedores; } catch (_) {}
+          if (vm) { for (const v of x.equipe) v.vd = vm.find((o) => o.n === v.n)?.q || 0; x.eu.vd = x.equipe[0].vd; }
+          const pdf = await pdfProspeccao(x), h = evDia(Date.now()), nome = `Relatório de Prospecção ${h.slice(8, 10)}-${h.slice(5, 7)}.pdf`;
+          if (String(req.query.formato || "") === "base64") { res.status(200).json({ ok: true, nome, curto: "", base64: pdf.toString("base64") }); return; }
+          res.setHeader("Content-Type", "application/pdf"); res.setHeader("Content-Disposition", `inline; filename*=UTF-8''${encodeURIComponent(nome)}`); res.status(200).send(pdf); return;
+        }
+        // Relatório de Metas (8h, todos os dias). A extensão nova pede cada PDF; a antiga só sabe pedir um, então recebe os dois no mesmo arquivo.
         const soMetas = String(req.query.tipo || "") === "metas", antiga = tipo === "manha" && !soMetas && String(req.query.formato || "") === "base64" && !req.query.v;
         const domingo = new Date(Date.now() - 3 * 3600e3).getUTCDay() === 0;
         if (soMetas || antiga) try {
