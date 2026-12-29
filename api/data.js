@@ -7,6 +7,8 @@ import { assinaturaValida, assinaturaGrupo, achaVendedor, planoVenda } from "../
 import { agregaDia, agregaSemana, semanaDe, diaMais as relDiaMais, comRotulos } from "../lib/relatorio-dados.js";
 import { pdfDono } from "../lib/relatorio-dono.js";
 import { pdfEmpresa } from "../lib/pdf-empresa.js";
+import { pdfMetas } from "../lib/pdf-metas.js";
+import { novoDoc } from "../lib/relatorio-pdf.js";
 import { pdfProspeccao, quando as quandoRel } from "../lib/pdf-prospeccao.js";
 import { dadosProspeccao, diaBase } from "../lib/prosp-dados.js";
 import { pdfDia, pdfSemana, pdfTeste, pdfRevisao, pdfManha } from "../lib/relatorio-pdf.js";
@@ -1102,6 +1104,14 @@ async function montaProspeccao(client, meta, dia, vendasMes) {
   for (let i = 0; i < 5; i++) for (const [wa, v] of Object.entries(await evSnaps(client, relDiaMais(hoje, -i), ROOT))) if (!snapsPend[wa]) snapsPend[wa] = v;
   return dadosProspeccao({ ref, hoje, agora, eventos, eventosG, vendas, snapsPend, snapsRef, rot, stats, resultados, donoUf, vendasMes, fins: [...new Set([...Object.keys(rot), ...Object.keys(snapsPend), ...Object.keys(rotG), "2360", "8899", "2621"])] });
 }
+// Quantos pedidos de site cada um precisa por venda, pelo histórico: pedidos registrados no Painel ÷ vendas do Gestão desde o primeiro pedido.
+async function pedidosPorVenda(client, meta, vendas) {
+  const out = {}; try {
+    const b = await bootstrap(client, meta, { type: "admin" });
+    for (const [n, dias] of Object.entries(b.resultadosProspeccao || {})) { const k = n.split(/\s+/)[0], ds = Object.keys(dias || {}).filter((d) => num(dias[d]?.solicitacoes) > 0).sort(); if (ds.length) out[k] = { pedidos: ds.reduce((a, d) => a + num(dias[d].solicitacoes), 0), vendas: vendas.filter((v) => v.quem === k && v.d >= ds[0]).length }; }
+  } catch (e) { console.error("metas: pedidos", e); }
+  return out;
+}
 async function requireAdminOuRobo(client, meta, req) {
   if (await roboOk(client, meta, req)) return;
   requireAdmin(meta, req);
@@ -1884,6 +1894,19 @@ export default async function handler(req, res) {
       if (mode === "g360_pdf") {
         await requireAdminOuRobo(client, meta, req);
         const tipo = String(req.query.tipo || "") === "noite" ? "noite" : "manha";
+        // Relatório de Metas (7h, todos os dias). A extensão nova pede cada PDF; a antiga só sabe pedir um, então recebe os dois no mesmo arquivo.
+        const soMetas = String(req.query.tipo || "") === "metas", antiga = tipo === "manha" && !soMetas && String(req.query.formato || "") === "base64" && !req.query.v;
+        const domingo = new Date(Date.now() - 3 * 3600e3).getUTCDay() === 0;
+        if (soMetas || antiga) try {
+          const { r: rm } = await chamaGestao({ relatorio: "metas" }), dd = rm.hoje.slice(8) + "-" + rm.hoje.slice(5, 7); rm.pedidos = await pedidosPorVenda(client, meta, rm.metas.vendas);
+          let pdf, nome = `Relatório de Metas ${dd}.pdf`, curto = "";
+          if (antiga && !domingo) {
+            const { r } = await chamaGestao({ relatorio: "manha", comissoes: await comissoesAbertas(client, meta) }); let p = null; try { const x = await montaProspeccao(client, meta, "", null); p = { env: x.equipe.reduce((a, v) => a + v.dia, 0), meta: x.equipe.reduce((a, v) => a + v.meta, 0), quando: quandoRel(x.ref, x.hoje) }; } catch (e) { console.error("empresa: prospecção", e); }
+            const doc = novoDoc("Relatório de Metas e da Empresa"); let erro = null; pdfMetas(rm, doc).catch((e) => { erro = e; }); pdfEmpresa(r, p, doc).catch((e) => { erro = e; }); await new Promise((z) => setTimeout(z, 0)); if (erro) throw erro; doc.d.end(); pdf = await doc.fim; nome = `Relatórios de Metas e da Empresa ${dd}.pdf`; curto = r.curto;
+          } else pdf = await pdfMetas(rm);
+          if (String(req.query.formato || "") === "base64") { res.status(200).json({ ok: true, nome, curto, base64: pdf.toString("base64") }); return; }
+          res.setHeader("Content-Type", "application/pdf"); res.setHeader("Content-Disposition", `inline; filename*=UTF-8''${encodeURIComponent(nome)}`); res.status(200).send(pdf); return;
+        } catch (e) { console.error("relatório de metas falhou", e); if (soMetas) throw e; }
         const { r } = await chamaGestao({ relatorio: tipo, comissoes: await comissoesAbertas(client, meta) });
         let pdf = null, nome = `${tipo === "noite" ? "Fechamento do dia" : "Relatório da manhã"} ${r.hoje.slice(8)}-${r.hoje.slice(5, 7)}.pdf`;
         // De manhã sai o Relatório da Empresa. Se algo falhar nele, sai o modelo antigo, para o dono nunca ficar sem relatório.
