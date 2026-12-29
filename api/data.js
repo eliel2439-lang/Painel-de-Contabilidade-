@@ -1898,8 +1898,8 @@ export default async function handler(req, res) {
         const inst = String(req.query.inst || "").replace(/\W/g, "").slice(0, 20);
         if (inst && (req.query.auto || req.query.feito)) {
           const tp = ["metas", "noite"].includes(String(req.query.tipo)) ? String(req.query.tipo) : "manha", ch = `${RZ}:g360pdf:${new Date(Date.now() - 3 * 3600e3).toISOString().slice(0, 10)}:${tp}`;
-          if (req.query.feito) { await client.set(ch, "feito", { EX: 2 * 86400 }); res.status(200).json({ ok: true }); return; }
-          if (!(await client.set(ch, inst, { NX: true, EX: 1200 }))) { const d = await client.get(ch); if (d === "feito") { res.status(200).json({ ok: true, jaSaiu: true }); return; } if (d && d !== inst) { res.status(200).json({ ok: true, ocupado: true }); return; } }
+          if (req.query.feito) { await client.set(ch, "feito", "EX", 2 * 86400); res.status(200).json({ ok: true }); return; }
+          if (!(await client.set(ch, inst, "EX", 1200, "NX"))) { const d = await client.get(ch); if (d === "feito") { res.status(200).json({ ok: true, jaSaiu: true }); return; } if (d && d !== inst) { res.status(200).json({ ok: true, ocupado: true }); return; } }
         }
         // Relatório de Metas (7h, todos os dias). A extensão nova pede cada PDF; a antiga só sabe pedir um, então recebe os dois no mesmo arquivo.
         const soMetas = String(req.query.tipo || "") === "metas", antiga = tipo === "manha" && !soMetas && String(req.query.formato || "") === "base64" && !req.query.v;
