@@ -1931,7 +1931,7 @@ export default async function handler(req, res) {
           pdf = await pdfEmpresa(r, p); nome = `Relatório da Empresa ${r.hoje.slice(8)}-${r.hoje.slice(5, 7)}.pdf`;
         } catch (e) { console.error("relatório da empresa falhou", e); pdf = null; }
         if (!pdf) pdf = await pdfDono(r);
-        if (String(req.query.formato || "") === "base64") { res.status(200).json({ ok: true, nome, curto: tipo === "manha" && !req.query.v ? "" : r.curto, base64: pdf.toString("base64") }); return; }
+        if (String(req.query.formato || "") === "base64") { res.status(200).json({ ok: true, nome, curto: tipo === "manha" ? "" : r.curto, base64: pdf.toString("base64") }); return; }
         res.setHeader("Content-Type", "application/pdf");
         res.setHeader("Cache-Control", "no-store");
         res.setHeader("Content-Disposition", `inline; filename*=UTF-8''${encodeURIComponent(nome)}`);
