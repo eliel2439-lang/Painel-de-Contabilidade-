@@ -6,6 +6,9 @@ import { NEGOCIO } from "../lib/negocio.js";
 import { assinaturaValida, assinaturaGrupo, achaVendedor, planoVenda } from "../lib/comissao-g360.js";
 import { agregaDia, agregaSemana, semanaDe, diaMais as relDiaMais, comRotulos } from "../lib/relatorio-dados.js";
 import { pdfDono } from "../lib/relatorio-dono.js";
+import { pdfEmpresa } from "../lib/pdf-empresa.js";
+import { pdfProspeccao, quando as quandoRel } from "../lib/pdf-prospeccao.js";
+import { dadosProspeccao, diaBase } from "../lib/prosp-dados.js";
 import { pdfDia, pdfSemana, pdfTeste, pdfRevisao, pdfManha } from "../lib/relatorio-pdf.js";
 export const config = { maxDuration: 60 };
 
@@ -1084,6 +1087,21 @@ async function chamaGestao(p) {
   if (!r.ok || !d?.ok) { const e = new Error("o Gestão 360 não respondeu agora"); e.statusCode = 502; throw e; }
   return d;
 }
+// Junta tudo do Relatório de Prospecção: os WhatsApps do dono, a extensão do Guilherme e o que cada vendedor tem no Painel.
+async function montaProspeccao(client, meta, dia, vendasMes) {
+  const agora = Date.now(), hoje = evDia(agora), hora = new Date(agora - 3 * 3600e3).getUTCHours();
+  const b = await bootstrap(client, meta, { type: "admin" }), stats = {};
+  for (const [n, i] of Object.entries(b.estatisticasMensagens?.porVendedor || {})) stats[n.split(/\s+/)[0]] = i.porDia || {};
+  const resultados = {}; for (const [n, v] of Object.entries(b.resultadosProspeccao || {})) resultados[n.split(/\s+/)[0]] = v || {};
+  const donoUf = {}; for (const [k, id] of Object.entries(meta.atribuicoes || {})) { const i = k.lastIndexOf("|"); if (/advog/i.test(k.slice(0, i))) donoUf[k.slice(i + 1)] = (sellerById(meta, id)?.name || "").split(/\s+/)[0]; }
+  const de = relDiaMais(hoje, -48), { eventos, vendas } = await evCarrega(client, de, hoje, ROOT);
+  const g = (meta.vendedoresInfo || []).find((v) => /^guilherme\b/i.test(v.name || "")), rzG = g ? `${ROOT}:x:v${String(g.id).replace(/[^\w-]/g, "")}` : "", eventosG = g ? (await evCarrega(client, de, hoje, rzG)).eventos : [];
+  const comEnvio = new Set(eventos.filter((e) => e.k === "env").map((e) => evDia(e.t))), teve = (d) => comEnvio.has(d) || Object.values(stats).some((x) => Number(x[d] || 0) > 0);
+  const ref = dia && dia < hoje ? dia : hora >= 17 ? hoje : diaBase(hoje, teve);
+  const rot = (await client.hgetall(`${ROOT}:wa:rot`)) || {}, rotG = rzG ? (await client.hgetall(`${rzG}:wa:rot`)) || {} : {}, snapsRef = await evSnaps(client, ref, ROOT), snapsPend = {};
+  for (let i = 0; i < 5; i++) for (const [wa, v] of Object.entries(await evSnaps(client, relDiaMais(hoje, -i), ROOT))) if (!snapsPend[wa]) snapsPend[wa] = v;
+  return dadosProspeccao({ ref, hoje, agora, eventos, eventosG, vendas, snapsPend, snapsRef, rot, stats, resultados, donoUf, vendasMes, fins: [...new Set([...Object.keys(rot), ...Object.keys(snapsPend), ...Object.keys(rotG), "2360", "8899", "2621"])] });
+}
 async function requireAdminOuRobo(client, meta, req) {
   if (await roboOk(client, meta, req)) return;
   requireAdmin(meta, req);
@@ -1867,7 +1885,13 @@ export default async function handler(req, res) {
         await requireAdminOuRobo(client, meta, req);
         const tipo = String(req.query.tipo || "") === "noite" ? "noite" : "manha";
         const { r } = await chamaGestao({ relatorio: tipo, comissoes: await comissoesAbertas(client, meta) });
-        const pdf = await pdfDono(r), nome = `${tipo === "noite" ? "Fechamento do dia" : "Relatório da manhã"} ${r.hoje.slice(8)}-${r.hoje.slice(5, 7)}.pdf`;
+        let pdf = null, nome = `${tipo === "noite" ? "Fechamento do dia" : "Relatório da manhã"} ${r.hoje.slice(8)}-${r.hoje.slice(5, 7)}.pdf`;
+        // De manhã sai o Relatório da Empresa. Se algo falhar nele, sai o modelo antigo, para o dono nunca ficar sem relatório.
+        if (tipo === "manha" && r.empresa) try {
+          let p = null; try { const x = await montaProspeccao(client, meta, "", null); p = { env: x.equipe.reduce((a, v) => a + v.dia, 0), meta: x.equipe.reduce((a, v) => a + v.meta, 0), quando: quandoRel(x.ref, x.hoje) }; } catch (e) { console.error("empresa: prospecção", e); }
+          pdf = await pdfEmpresa(r, p); nome = `Relatório da Empresa ${r.hoje.slice(8)}-${r.hoje.slice(5, 7)}.pdf`;
+        } catch (e) { console.error("relatório da empresa falhou", e); pdf = null; }
+        if (!pdf) pdf = await pdfDono(r);
         if (String(req.query.formato || "") === "base64") { res.status(200).json({ ok: true, nome, curto: r.curto, base64: pdf.toString("base64") }); return; }
         res.setHeader("Content-Type", "application/pdf");
         res.setHeader("Cache-Control", "no-store");
@@ -2030,6 +2054,17 @@ export default async function handler(req, res) {
           if (!grupos) { grupos = await evAgrupa(previa.textos); if (grupos) await client.set(chave, JSON.stringify(grupos), "EX", 8 * 86400); }
           pdf = await pdfSemana(agregaSemana({ de, ate, eventos, vendas, snaps, grupos }));
           nome = `Relatório Semanal ${de.slice(8, 10)}-${de.slice(5, 7)} a ${ate.slice(8, 10)}-${ate.slice(5, 7)}.pdf`;
+        } else if (EXT.admin && String(req.query.modelo || "") !== "antigo" && (pdf = await (async () => {
+          // Relatório de Prospecção do dono (8h). A extensão do vendedor continua com o relatório dela.
+          try {
+            let vm = null; const x = await montaProspeccao(client, meta, dia, null);
+            try { const { r } = await chamaGestao({ relatorio: "manha", comissoes: [] }); if (r.empresa && r.empresa.m === x.m) vm = r.empresa.vendedores; } catch (_) {}
+            if (vm) { for (const v of x.equipe) v.vd = vm.find((o) => o.n === v.n)?.q || 0; x.eu.vd = x.equipe[0].vd; }
+            nome = `Relatório de Prospecção ${hoje.slice(8, 10)}-${hoje.slice(5, 7)}.pdf`;
+            return await pdfProspeccao(x);
+          } catch (e) { console.error("relatório de prospecção falhou", e); return null; }
+        })())) {
+          // já montado acima
         } else {
           const { eventos, vendas } = await evCarrega(client, relDiaMais(dia, -24), dia, RZ);
           pdf = await pdfDia(agregaDia({ dia, eventos, vendas, snaps: await evSnaps(client, dia, RZ) }));
