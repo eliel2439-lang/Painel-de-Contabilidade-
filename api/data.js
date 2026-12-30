@@ -1890,6 +1890,15 @@ export default async function handler(req, res) {
         return;
       }
 
+      // Recados do Gestão 360 para o grupo Financeiro (formulário que o cliente preencheu). feito=ids confirma os que já saíram.
+      if (mode === "g360_avisos") {
+        await requireAdminOuRobo(client, meta, req);
+        const inst = String(req.query.inst || "").replace(/\W/g, "").slice(0, 20) || "robo";
+        const d = await chamaGestao({ avisos: inst, avisosFeitos: String(req.query.feito || "").split(",").filter((x) => /^[\w-]{1,60}$/.test(x)) });
+        res.status(200).json({ ok: true, avisos: d.avisos || [] });
+        return;
+      }
+
       // PDF diário do dono: financeiro e projetos. ?mode=g360_pdf&tipo=manha|noite (formato=base64 para a extensão)
       if (mode === "g360_pdf") {
         await requireAdminOuRobo(client, meta, req);
@@ -2229,6 +2238,11 @@ export default async function handler(req, res) {
         }, { ttl: 30000, retries: 160 });
         if (falhas.length) resposta += `\nAtenção: no painel não consegui marcar ${falhas.join(", ")}. Confira em Comissões.`;
       }
+      // Extensão antiga não busca os recados: eles vão junto da próxima resposta. A nova manda avisos:1 e busca sozinha.
+      if (!pedido.simular && !d.repetida && body.avisos !== 1) try {
+        const a = await chamaGestao({ avisos: "carona" });
+        if (a.avisos?.length) { resposta = [resposta, ...a.avisos.map((x) => x.texto)].filter(Boolean).join("\n\n"); await chamaGestao({ avisos: "carona", avisosFeitos: a.avisos.map((x) => x.id) }); }
+      } catch (e) { console.error("avisos", e.message); }
       res.status(200).json({ ok: true, resposta, pdf: d.pdf, repetida: d.repetida === true, acoes: pedido.simular ? d.acoes : undefined });
       return;
     }
