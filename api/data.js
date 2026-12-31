@@ -202,7 +202,8 @@ async function grupoIA(texto, ctx, vendedores) {
       body: JSON.stringify({ model: process.env.ANTHROPIC_MODEL_RESPOSTA || "claude-sonnet-5-5", max_tokens: 900,
         system: "O dono de uma agência de sites escreve num grupo de WhatsApp o que aconteceu, muitas vezes ditando por voz, com erros. Transforme a mensagem em lançamentos. " +
           "Responda só com JSON, sem mais nada: {\"acoes\":[...]}, na ordem em que aparecem. Tipos: " +
-          "{\"tipo\":\"venda\",\"cliente\",\"valor\",\"vendedor\",\"servico\":\"site|google|both (site e google)|instagram|site_ig (site e instagram)|google_ig (google e instagram)|todos (os três)\",\"pagamento\":\"entrega|avista|cartao|pix2|Pix em Nx\",\"prazo\":dias,\"comissao\":porcentagem,\"telefone\"} cliente novo fechou; se ele mesmo vendeu, vendedor é Eliel. " +
+          "{\"tipo\":\"venda\",\"cliente\",\"valor\",\"vendedor\",\"servico\":\"site|google|both (site e google)|instagram|site_ig (site e instagram)|google_ig (google e instagram)|todos (os três)\",\"pagamento\":\"entrega|avista|cartao|pix2|Pix em Nx\",\"prazo\":dias de entrega,\"comissao\":porcentagem,\"telefone\",\"vence\":\"AAAA-MM-DD\"} cliente novo fechou; se ele mesmo vendeu, vendedor é Eliel; vence só quando ele fala a data em que o cliente vai pagar (não confundir com o prazo de entrega). " +
+          "{\"tipo\":\"vencimento\",\"cliente\",\"data\":\"AAAA-MM-DD\"} mudar a data combinada de pagamento de um cliente que já tem projeto. " +
           "{\"tipo\":\"cliente_pagou\",\"cliente\",\"valor\",\"data\"} cliente pagou a agência. " +
           "{\"tipo\":\"recebimento\",\"cliente\",\"nome\":serviço,\"valor\",\"data\"} entrou dinheiro que não é de venda já lançada. " +
           "{\"tipo\":\"paguei_vendedor\",\"vendedor\",\"cliente\",\"tudo\":true|false,\"data\"} ele pagou comissão. " +
