@@ -2203,7 +2203,15 @@ export default async function handler(req, res) {
     }
 
     if (action === "g360_grupo") {
-      await requireAdminOuRobo(client, meta, req);
+      // O painel do dia (Gestão 360) manda o pedido assinado com o segredo que os dois sistemas dividem; o resto entra como administrador ou robô.
+      let doPainel = false;
+      if (body.sig && body.origem === "painel") {
+        let senha = ""; try { senha = decodeURIComponent(new URL(process.env.REDIS_URL).password); } catch (e) {}
+        const chave = senha ? createHmac("sha256", senha).update("g360-painel-v1").digest() : null, base = `${body.ts}.${body.id}.${body.simular === true ? 1 : 0}.${body.texto}`;
+        const a = chave ? Buffer.from(createHmac("sha256", chave).update(base).digest("hex")) : Buffer.alloc(0), b = Buffer.from(String(body.sig));
+        doPainel = Boolean(chave) && Math.abs(Date.now() - Number(body.ts)) < 5 * 60e3 && a.length === b.length && timingSafeEqual(a, b);
+        if (!doPainel) { res.status(401).json({ error: "assinatura inválida" }); return; }
+      } else await requireAdminOuRobo(client, meta, req);
       const txtMsg = String(body.texto || "").trim().slice(0, 1500), idMsg = String(body.id || "").replace(/[^\w.|:-]/g, "").slice(0, 120);
       if (!txtMsg || !idMsg) { res.status(400).json({ error: "faltou a mensagem" }); return; }
       const comissoes = await comissoesAbertas(client, meta);
@@ -2239,12 +2247,12 @@ export default async function handler(req, res) {
         if (falhas.length) resposta += `\nAtenção: no painel não consegui marcar ${falhas.join(", ")}. Confira em Comissões.`;
       }
       // Extensão antiga não busca os recados: eles vão junto da próxima resposta. A nova manda avisos:1 e busca sozinha.
-      if (!pedido.simular && !d.repetida && body.avisos !== 1 && body.origem !== "conversa") try {
+      if (!pedido.simular && !d.repetida && body.avisos !== 1 && body.origem !== "conversa" && !doPainel) try {
         const a = await chamaGestao({ avisos: "carona" });
         if (a.avisos?.length) { resposta = [resposta, ...a.avisos.map((x) => x.texto)].filter(Boolean).join("\n\n"); await chamaGestao({ avisos: "carona", avisosFeitos: a.avisos.map((x) => x.id) }); }
       } catch (e) { console.error("avisos", e.message); }
       // Pedido que veio da conversa com o Claude: o que foi lançado também é avisado no grupo Financeiro, pela fila de recados.
-      if (body.origem === "conversa" && !pedido.simular && !d.repetida && resposta && d.lancou === true) try { await chamaGestao({ avisar: { id: idMsg, texto: `*Lançado pela conversa com o Claude*\n_${txtMsg.slice(0, 400)}_\n\n${resposta}`.slice(0, 3500) } }); } catch (e) { console.error("aviso conversa", e.message); }
+      if ((body.origem === "conversa" || doPainel) && !pedido.simular && !d.repetida && resposta && d.lancou === true) try { await chamaGestao({ avisar: { id: idMsg, texto: `*${doPainel ? "Lançado pelo painel do dia" : "Lançado pela conversa com o Claude"}*\n_${txtMsg.slice(0, 400)}_\n\n${resposta}`.slice(0, 3500) } }); } catch (e) { console.error("aviso conversa", e.message); }
       res.status(200).json({ ok: true, resposta, pdf: d.pdf, repetida: d.repetida === true, lancou: d.lancou === true, acoes: pedido.simular ? d.acoes : undefined });
       return;
     }
