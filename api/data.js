@@ -2205,6 +2205,20 @@ export default async function handler(req, res) {
       return;
     }
 
+    // O painel do dia (Gestão 360) pede, assinado, quem está esperando resposta do dono na prospecção.
+    if (action === "g360_prosp") {
+      let senha = ""; try { senha = decodeURIComponent(new URL(process.env.REDIS_URL).password); } catch (e) {}
+      const chave = senha ? createHmac("sha256", senha).update("g360-painel-v1").digest() : null;
+      const a = chave ? Buffer.from(createHmac("sha256", chave).update(`${body.ts}.prosp`).digest("hex")) : Buffer.alloc(0), b = Buffer.from(String(body.sig || ""));
+      if (!chave || Math.abs(Date.now() - Number(body.ts)) > 5 * 60e3 || a.length !== b.length || !timingSafeEqual(a, b)) { res.status(401).json({ error: "assinatura inválida" }); return; }
+      const x = await montaProspeccao(client, meta, "", null);
+      res.status(200).json({ ok: true, ref: x.ref, hoje: x.hoje,
+        imp: (x.imp || []).slice(0, 25).map((i) => ({ tp: i.tp, n: i.n, rot: i.rot, x: i.x, ha: i.ha, t: i.t })),
+        equipe: (x.equipe || []).map((v) => ({ n: v.n, dia: v.dia, meta: v.meta, ped: v.pedD })),
+        fu: (x.follow?.saem || []).length });
+      return;
+    }
+
     if (action === "g360_grupo") {
       // O painel do dia (Gestão 360) manda o pedido assinado com o segredo que os dois sistemas dividem; o resto entra como administrador ou robô.
       let doPainel = false;
