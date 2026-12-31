@@ -2239,11 +2239,13 @@ export default async function handler(req, res) {
         if (falhas.length) resposta += `\nAtenção: no painel não consegui marcar ${falhas.join(", ")}. Confira em Comissões.`;
       }
       // Extensão antiga não busca os recados: eles vão junto da próxima resposta. A nova manda avisos:1 e busca sozinha.
-      if (!pedido.simular && !d.repetida && body.avisos !== 1) try {
+      if (!pedido.simular && !d.repetida && body.avisos !== 1 && body.origem !== "conversa") try {
         const a = await chamaGestao({ avisos: "carona" });
         if (a.avisos?.length) { resposta = [resposta, ...a.avisos.map((x) => x.texto)].filter(Boolean).join("\n\n"); await chamaGestao({ avisos: "carona", avisosFeitos: a.avisos.map((x) => x.id) }); }
       } catch (e) { console.error("avisos", e.message); }
-      res.status(200).json({ ok: true, resposta, pdf: d.pdf, repetida: d.repetida === true, acoes: pedido.simular ? d.acoes : undefined });
+      // Pedido que veio da conversa com o Claude: o que foi lançado também é avisado no grupo Financeiro, pela fila de recados.
+      if (body.origem === "conversa" && !pedido.simular && !d.repetida && resposta && d.lancou === true) try { await chamaGestao({ avisar: { id: idMsg, texto: `*Lançado pela conversa com o Claude*\n_${txtMsg.slice(0, 400)}_\n\n${resposta}`.slice(0, 3500) } }); } catch (e) { console.error("aviso conversa", e.message); }
+      res.status(200).json({ ok: true, resposta, pdf: d.pdf, repetida: d.repetida === true, lancou: d.lancou === true, acoes: pedido.simular ? d.acoes : undefined });
       return;
     }
 
