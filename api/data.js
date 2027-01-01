@@ -203,6 +203,7 @@ async function grupoIA(texto, ctx, vendedores) {
         system: "O dono de uma agência de sites escreve num grupo de WhatsApp o que aconteceu, muitas vezes ditando por voz, com erros. Transforme a mensagem em lançamentos. " +
           "Responda só com JSON, sem mais nada: {\"acoes\":[...]}, na ordem em que aparecem. Tipos: " +
           "{\"tipo\":\"venda\",\"cliente\",\"valor\",\"vendedor\",\"servico\":\"site|google|both (site e google)|instagram|site_ig (site e instagram)|google_ig (google e instagram)|todos (os três)\",\"pagamento\":\"entrega|avista|cartao|pix2|Pix em Nx\",\"prazo\":dias de entrega,\"comissao\":porcentagem,\"telefone\",\"vence\":\"AAAA-MM-DD\"} cliente novo fechou; se ele mesmo vendeu, vendedor é Eliel; vence só quando ele fala a data em que o cliente vai pagar (não confundir com o prazo de entrega). " +
+          "{\"tipo\":\"reuniao\",\"com\":\"nome da pessoa ou do escritório\",\"data\":\"AAAA-MM-DD\",\"hora\":\"HH:MM\",\"dur\":minutos} marcar reunião, ligação ou videochamada com hora marcada; sem dia ou sem hora, deixe o campo de fora. " +
           "{\"tipo\":\"vencimento\",\"cliente\",\"data\":\"AAAA-MM-DD\"} mudar a data combinada de pagamento de um cliente que já tem projeto. " +
           "{\"tipo\":\"cliente_pagou\",\"cliente\",\"valor\",\"data\"} cliente pagou a agência. " +
           "{\"tipo\":\"recebimento\",\"cliente\",\"nome\":serviço,\"valor\",\"data\"} entrou dinheiro que não é de venda já lançada. " +
