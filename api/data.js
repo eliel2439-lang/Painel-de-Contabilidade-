@@ -1117,6 +1117,46 @@ async function pedidosPorVenda(client, meta, vendas) {
   } catch (e) { console.error("metas: pedidos", e); }
   return out;
 }
+// Funil detalhado (só leitura) de quem usa a extensão: por número, o caminho mensagem -> resposta -> site -> preço -> venda,
+// tempos entre as etapas, por estado, por WhatsApp, follow-up, motivos de recusa e quem recebeu site ou preço e parou.
+const FU_MOT = [["Já tem site", /\bja (tenho|temos|possuo|possuimos)\b|tem site|tenho site|temos site/], ["Já tem quem faça", /equipe|parceir|contamos com|conto com|agencia|alguem que|profissional/], ["Achou caro", /\bcaro\b|sem (verba|dinheiro|condic)|orcamento|valor alto/], ["Não é o momento", /momento|agora nao|mais pra frente|futuramente|depois/], ["Não tem interesse", /interess|obrigad|nao quero|nao preciso/]];
+async function funilDetalhe(client, meta, mes, hoje) {
+  const ini = mes + "-01", fimD = new Date(mes + "-28T12:00:00Z"); fimD.setUTCDate(fimD.getUTCDate() + 4); fimD.setUTCDate(0);
+  const fim = fimD.toISOString().slice(0, 10), dias = (a, b) => Math.round((Date.parse(b + "T12:00:00Z") - Date.parse(a + "T12:00:00Z")) / 86400e3);
+  if (dias(ini, hoje) > 125 || ini > hoje) return [];                       // só os meses recentes: mais que isso fica pesado demais
+  const sa = (t) => String(t || "").normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase(), med = (l) => { if (l.length < 3) return null; const o = [...l].sort((a, b) => a - b); return Math.round(o[Math.floor(o.length / 2)] * 10) / 10; };
+  const g = (meta.vendedoresInfo || []).find((v) => /^guilherme\b/i.test(v.name || "")), rzG = g ? `${ROOT}:x:v${String(g.id).replace(/[^\w-]/g, "")}` : "", out = [];
+  for (const [nome, rz] of [["Eliel", ROOT], ...(rzG ? [["Guilherme", rzG]] : [])]) {
+    const eventos = []; let vendas = [];
+    const h45 = new Date(Date.parse(hoje + "T12:00:00Z") - 45 * 86400e3).toISOString().slice(0, 10);   // os parados olham sempre os últimos 45 dias, qualquer que seja o mês aberto
+    for (let d = ini < h45 ? ini : h45, i = 0; d <= hoje && i < 3; i++) { const ate = new Date(Date.parse(d + "T12:00:00Z") + 59 * 86400e3).toISOString().slice(0, 10), r = await evCarrega(client, d, ate < hoje ? ate : hoje, rz); eventos.push(...r.eventos); vendas = r.vendas; d = new Date(Date.parse(ate + "T12:00:00Z") + 86400e3).toISOString().slice(0, 10); }
+    if (!eventos.length) continue;
+    eventos.sort((a, b) => a.t - b.t);
+    const rot = (await client.hgetall(`${rz}:wa:rot`)) || {}, rotulo = (wa) => rot[wa] || (wa ? "final " + wa : "sem número"), vend = new Map(vendas.filter((v) => v && v.n).map((v) => [evCliente(v.n), v]));
+    const C = new Map(), de = (n) => { const k = evCliente(n); if (!k || k.length < 10) return null; if (!C.has(k)) C.set(k, { k, n: String(n), fu: [] }); return C.get(k); };
+    for (const e of eventos) { if (!e.n) continue; const c = de(e.n); if (!c) continue;
+      if (e.k === "env") { if (!c.env) { c.env = e.t; c.uf = e.uf || ""; c.wa = e.wa || ""; } }
+      else if (e.k === "resp") { if (e.c === "automatica") continue; if (e.c === "recusa") { if (!c.rec) { c.rec = e.t; c.recX = e.x || ""; } } if (!c.resp) c.resp = e.t; c.ult = e.t; if (c.fu.length && e.t > c.fu[c.fu.length - 1] && !c.respFu) c.respFu = e.t; }
+      else if (e.k === "site") { if (!c.site) c.site = e.t; if (!c.wa) c.wa = e.wa || ""; }
+      else if (e.k === "preco") { if (!c.preco) c.preco = e.t; }
+      else if (e.k === "fu") c.fu.push(e.t); }
+    for (const c of C.values()) { const v = vend.get(c.k); if (v && Number(v.t) >= (c.env || 0) - 86400e3) { c.venda = Number(v.t); c.valor = Number(v.v) || 0; } }
+    const noMes = (t) => t && evDia(t) >= ini && evDia(t) <= fim, turma = [...C.values()].filter((c) => noMes(c.env));
+    const conta = (l) => ({ env: l.length, resp: l.filter((c) => c.resp && c.resp >= c.env).length, rec: l.filter((c) => c.rec).length, site: l.filter((c) => c.site).length, preco: l.filter((c) => c.preco).length, venda: l.filter((c) => c.venda).length, valor: l.reduce((a, c) => a + (c.venda ? c.valor || 0 : 0), 0) });
+    const dd = (a, b) => (b - a) / 86400e3, T = conta(turma);
+    const tempos = { resp: med(turma.filter((c) => c.resp && c.resp >= c.env).map((c) => dd(c.env, c.resp))), site: med(turma.filter((c) => c.site && c.site >= c.env).map((c) => dd(c.env, c.site))), venda: med(turma.filter((c) => c.venda && c.site && c.venda >= c.site).map((c) => dd(c.site, c.venda))) };
+    const grupo = (f) => { const m = new Map(); for (const c of turma) { const k = f(c); if (!m.has(k)) m.set(k, []); m.get(k).push(c); } return [...m.entries()].map(([k, l]) => ({ k, ...conta(l) })).sort((a, b) => b.env - a.env); };
+    const porUf = grupo((c) => c.uf || "sem estado").slice(0, 10), porWa = grupo((c) => rotulo(c.wa)).slice(0, 12);
+    const mot = {}; for (const c of turma) if (c.rec) { const t = sa(c.recX), m = (FU_MOT.find(([, rx]) => rx.test(t)) || ["Outro motivo"])[0]; mot[m] = (mot[m] || 0) + 1; }
+    // follow-up: quem recebeu follow-up no mês
+    const fus = [...C.values()].filter((c) => c.fu.some(noMes)), follow = { um: fus.length, dois: fus.filter((c) => c.fu.length >= 2).length, resp: fus.filter((c) => c.respFu).length, venda: fus.filter((c) => c.venda && c.venda > c.fu[0]).length };
+    // parados: recebeu site ou preço entre 3 e 45 dias atrás, sem venda e sem recusa depois
+    const agora = Date.now(), parados = [...C.values()].map((c) => ({ c, t: Math.max(c.site || 0, c.preco || 0) })).filter(({ c, t }) => t && !c.venda && agora - t >= 3 * 86400e3 && agora - t <= 45 * 86400e3 && !(c.rec && c.rec > t))
+      .sort((a, b) => b.t - a.t).slice(0, 40).map(({ c, t }) => ({ n: String(c.n).replace(/\D/g, "").slice(-11), wa: rotulo(c.wa), uf: c.uf || "", oq: c.site && c.preco ? "site e preço" : c.preco ? "preço" : "site", dias: Math.floor((agora - t) / 86400e3), fu: c.fu.filter((x) => x > t).length, falou: !!(c.ult && c.ult > t) }));
+    out.push({ n: nome, turma: T, tempos, porUf, porWa, motivos: Object.entries(mot).map(([m, q]) => ({ m, q })).sort((a, b) => b.q - a.q), follow, parados });
+  }
+  return out;
+}
 async function requireAdminOuRobo(client, meta, req) {
   if (await roboOk(client, meta, req)) return;
   requireAdmin(meta, req);
@@ -2219,11 +2259,12 @@ export default async function handler(req, res) {
       const a = chave ? Buffer.from(createHmac("sha256", chave).update(`${body.ts}.funil.${mes}`).digest("hex")) : Buffer.alloc(0), b = Buffer.from(String(body.sig || ""));
       if (!chave || !/^\d{4}-\d\d$/.test(mes) || Math.abs(Date.now() - Number(body.ts)) > 5 * 60e3 || a.length !== b.length || !timingSafeEqual(a, b)) { res.status(401).json({ error: "assinatura inválida" }); return; }
       const hojeF = new Date(Date.now() - 3 * 3600e3).toISOString().slice(0, 10);
-      if (mes > hojeF.slice(0, 7)) { res.status(200).json({ ok: true, mes, ate: "", equipe: [] }); return; }
+      if (mes > hojeF.slice(0, 7)) { res.status(200).json({ ok: true, mes, ate: "", equipe: [], det: [] }); return; }
       const fimF = new Date(mes + "-28T12:00:00Z"); fimF.setUTCDate(fimF.getUTCDate() + 4); fimF.setUTCDate(0);
       const x = await montaProspeccao(client, meta, mes === hojeF.slice(0, 7) ? "" : fimF.toISOString().slice(0, 10), null);
       const doMesF = String(x.ref || "").slice(0, 7) === mes;   // começo do mês sem envio ainda: o dia de referência cai no mês passado, então o mês novo está zerado
-      res.status(200).json({ ok: true, mes, ate: doMesF ? x.ref : "", equipe: (x.equipe || []).map((v) => ({ n: v.n, env: doMesF ? v.mes || 0 : 0, ped: doMesF ? v.ped || 0 : 0, resp: !doMesF ? 0 : v.resp == null ? null : v.resp })) });
+      let det = []; try { det = await funilDetalhe(client, meta, mes, hojeF); } catch (e) { console.error("funil detalhe", e && e.message); }
+      res.status(200).json({ ok: true, mes, ate: doMesF ? x.ref : "", equipe: (x.equipe || []).map((v) => ({ n: v.n, env: doMesF ? v.mes || 0 : 0, ped: doMesF ? v.ped || 0 : 0, resp: !doMesF ? 0 : v.resp == null ? null : v.resp })), det });
       return;
     }
     if (action === "g360_prosp") {
