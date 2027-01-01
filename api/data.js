@@ -1899,8 +1899,12 @@ export default async function handler(req, res) {
       if (mode === "g360_avisos") {
         await requireAdminOuRobo(client, meta, req);
         const inst = String(req.query.inst || "").replace(/\W/g, "").slice(0, 20) || "robo";
-        const d = await chamaGestao({ avisos: inst, avisosFeitos: String(req.query.feito || "").split(",").filter((x) => /^[\w-]{1,60}$/.test(x)) });
-        res.status(200).json({ ok: true, avisos: d.avisos || [] });
+        // Entrega no grupo do cliente (extensão 2.8.0 em diante): entregas=1 pede a fila; entFeita=id confirma (entOk=1) ou devolve o motivo.
+        const entId = /^[\w-]{1,60}$/.test(String(req.query.entFeita || "")) ? String(req.query.entFeita) : "";
+        const d = await chamaGestao({ avisos: inst, avisosFeitos: String(req.query.feito || "").split(",").filter((x) => /^[\w-]{1,60}$/.test(x)),
+          ...(req.query.entregas === "1" ? { entregas: true } : {}),
+          ...(entId ? { entregaFeita: { id: entId, ok: req.query.entOk === "1", motivo: String(req.query.entMotivo || "").slice(0, 300), obs: String(req.query.entObs || "").slice(0, 300) } } : {}) });
+        res.status(200).json({ ok: true, avisos: d.avisos || [], ...(req.query.entregas === "1" ? { entregas: d.entregas || [] } : {}) });
         return;
       }
 
@@ -2234,7 +2238,7 @@ export default async function handler(req, res) {
       const txtMsg = String(body.texto || "").trim().slice(0, 1500), idMsg = String(body.id || "").replace(/[^\w.|:-]/g, "").slice(0, 120);
       if (!txtMsg || !idMsg) { res.status(400).json({ error: "faltou a mensagem" }); return; }
       const comissoes = await comissoesAbertas(client, meta);
-      const pedido = { id: idMsg, alt: String(body.alt || "").replace(/[^\w.|:-]/g, "").slice(0, 120), t: num(body.t), texto: txtMsg, vendedores: activeSellers(meta).map((x) => x.name), comissoes, simular: body.simular === true };
+      const pedido = { id: idMsg, alt: String(body.alt || "").replace(/[^\w.|:-]/g, "").slice(0, 120), t: num(body.t), texto: txtMsg, cit: String(body.cit || "").replace(/\s+/g, " ").trim().slice(0, 240), vendedores: activeSellers(meta).map((x) => x.name), comissoes, simular: body.simular === true };
       let d = await chamaGestao(doPainel ? { ...pedido, forcaIA: true, painel: true } : pedido);
       if (d.ia) { const lidas = await grupoIA(txtMsg, d.ia, pedido.vendedores); d = await chamaGestao({ ...pedido, acoes: lidas, semIA: true, forcaIA: d.ia.forcada === true && lidas.length > 0, painel: doPainel || undefined }); }
       let resposta = String(d.resposta || "");
