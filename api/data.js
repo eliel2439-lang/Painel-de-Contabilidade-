@@ -2212,6 +2212,20 @@ export default async function handler(req, res) {
     }
 
     // O painel do dia (Gestão 360) pede, assinado, quem está esperando resposta do dono na prospecção.
+    // Funil do mês para a aba Reuniões do painel do dia: mensagens, respostas e pedidos de site de cada um. Só lê.
+    if (action === "g360_funil") {
+      let senha = ""; try { senha = decodeURIComponent(new URL(process.env.REDIS_URL).password); } catch (e) {}
+      const chave = senha ? createHmac("sha256", senha).update("g360-painel-v1").digest() : null, mes = String(body.mes || "");
+      const a = chave ? Buffer.from(createHmac("sha256", chave).update(`${body.ts}.funil.${mes}`).digest("hex")) : Buffer.alloc(0), b = Buffer.from(String(body.sig || ""));
+      if (!chave || !/^\d{4}-\d\d$/.test(mes) || Math.abs(Date.now() - Number(body.ts)) > 5 * 60e3 || a.length !== b.length || !timingSafeEqual(a, b)) { res.status(401).json({ error: "assinatura inválida" }); return; }
+      const hojeF = new Date(Date.now() - 3 * 3600e3).toISOString().slice(0, 10);
+      if (mes > hojeF.slice(0, 7)) { res.status(200).json({ ok: true, mes, ate: "", equipe: [] }); return; }
+      const fimF = new Date(mes + "-28T12:00:00Z"); fimF.setUTCDate(fimF.getUTCDate() + 4); fimF.setUTCDate(0);
+      const x = await montaProspeccao(client, meta, mes === hojeF.slice(0, 7) ? "" : fimF.toISOString().slice(0, 10), null);
+      const doMesF = String(x.ref || "").slice(0, 7) === mes;   // começo do mês sem envio ainda: o dia de referência cai no mês passado, então o mês novo está zerado
+      res.status(200).json({ ok: true, mes, ate: doMesF ? x.ref : "", equipe: (x.equipe || []).map((v) => ({ n: v.n, env: doMesF ? v.mes || 0 : 0, ped: doMesF ? v.ped || 0 : 0, resp: !doMesF ? 0 : v.resp == null ? null : v.resp })) });
+      return;
+    }
     if (action === "g360_prosp") {
       let senha = ""; try { senha = decodeURIComponent(new URL(process.env.REDIS_URL).password); } catch (e) {}
       const chave = senha ? createHmac("sha256", senha).update("g360-painel-v1").digest() : null;
