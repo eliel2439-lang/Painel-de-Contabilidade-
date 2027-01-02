@@ -1267,6 +1267,18 @@ export default function PainelProspeccao() {
     }
   }, [painelGeralOk, commissionSession, tokenEstado]);
 
+  // Fechamento do vendedor em PDF: o servidor monta e devolve o arquivo; aqui só se baixa.
+  const baixarFechamento = useCallback(async (mes, sellerId = "", seg = "", uf = "") => {
+    const directPortal = painelGeralOk || commissionSession;
+    const token = directPortal ? "" : tokenEstado(seg, uf);
+    const query = (directPortal ? "" : `&seg=${encodeURIComponent(seg)}&uf=${encodeURIComponent(uf)}`) + (sellerId ? `&seller=${encodeURIComponent(sellerId)}` : "");
+    const res = await apiRequest(`/api/data?mode=commission_report&formato=base64&mes=${encodeURIComponent(mes)}${query}`, { token, timeoutMs: 60000 });
+    if (!res?.base64) throw new Error("não consegui montar o PDF agora");
+    const bin = atob(res.base64), bytes = new Uint8Array(bin.length); for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
+    const url = URL.createObjectURL(new Blob([bytes], { type: "application/pdf" })), a = document.createElement("a");
+    a.href = url; a.download = res.nome || "Fechamento do Vendedor.pdf"; document.body.appendChild(a); a.click(); a.remove(); setTimeout(() => URL.revokeObjectURL(url), 60000);
+  }, [painelGeralOk, commissionSession, tokenEstado]);
+
   const salvarAcessoComissao = async (payload) => {
     if (!painelGeralOk) throw new Error("somente o Acesso 1 pode configurar acessos de comissão");
     const res = await executarAcao("set_commission_access", payload, adminToken, { retries: 1, timeoutMs: 20000 });
@@ -1385,6 +1397,7 @@ export default function PainelProspeccao() {
             loading={commissionLoading}
             onBack={sairDoPainel}
             onRefresh={() => carregarComissoes()}
+            onRelatorio={(mes) => baixarFechamento(mes)}
             portal
           />
         </div>
@@ -1606,6 +1619,7 @@ export default function PainelProspeccao() {
                 onCancelSale={cancelarVendaComissao}
                 commissionAccesses={data.commissionAccesses || []}
                 onSaveCommissionAccess={salvarAcessoComissao}
+                onRelatorio={(mes, sellerId) => baixarFechamento(mes, sellerId)}
               />
             </div>
           ) : <SegmentosOverview data={data} resumoPorSegmento={resumoPorSegmento} onEscolher={(seg) => { setSegmentoAtual(seg); setTela("mapa"); setUfSelecionado(null); setFiltro(""); }} novoSegmento="" setNovoSegmento={() => {}} mostraNovoSegmento={false} setMostraNovoSegmento={() => {}} addSegmento={() => {}} canManage={false} />
@@ -1618,6 +1632,7 @@ export default function PainelProspeccao() {
                 loading={commissionLoading}
                 onBack={() => setTela("mapa")}
                 onRefresh={() => carregarComissoes(segmentoAtual, ufSelecionado)}
+                onRelatorio={(mes) => baixarFechamento(mes, "", segmentoAtual, ufSelecionado)}
               />
             </div>
           ) : <SegmentosOverview data={data} resumoPorSegmento={resumoPorSegmento} onEscolher={(seg) => { setSegmentoAtual(seg); setTela("mapa"); setUfSelecionado(null); setFiltro(""); }} novoSegmento="" setNovoSegmento={() => {}} mostraNovoSegmento={false} setMostraNovoSegmento={() => {}} addSegmento={() => {}} canManage={false} />

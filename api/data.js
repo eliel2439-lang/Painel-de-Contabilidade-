@@ -8,6 +8,7 @@ import { agregaDia, agregaSemana, semanaDe, diaMais as relDiaMais, comRotulos } 
 import { pdfDono } from "../lib/relatorio-dono.js";
 import { pdfEmpresa } from "../lib/pdf-empresa.js";
 import { pdfMetas } from "../lib/pdf-metas.js";
+import { pdfVendedor } from "../lib/pdf-vendedor.js";
 import { novoDoc } from "../lib/relatorio-pdf.js";
 import { pdfProspeccao, quando as quandoRel } from "../lib/pdf-prospeccao.js";
 import { dadosProspeccao, diaBase } from "../lib/prosp-dados.js";
@@ -1075,6 +1076,44 @@ async function roboOk(client, meta, req) {
   const reg = jsonParse(await client.hget(ROBO_KEYS, roboHash(k)), null);
   return Boolean(reg) && reg.v === (meta.adminVersion || 1);
 }
+// Fechamento do vendedor (PDF do portal de Comissões). Só lê. Tudo já sai filtrado pelo vendedor pedido;
+// da equipe vai apenas a média, sem nomes.
+async function dadosFechamento(client, meta, sellerId, mes) {
+  const seller = sellerById(meta, sellerId); if (!seller) { const e = new Error("vendedor não encontrado"); e.statusCode = 404; throw e; }
+  const hoje = new Date(Date.now() - 3 * 3600e3).toISOString().slice(0, 10), pri = (n) => String(n || "").trim().split(/\s+/)[0], nome = pri(seller.name), c = (v) => Math.round(num(v) * 100);
+  const todo = await readCommissionStore(client, null, false), minhas = todo.sales.filter((v) => v.sellerId === sellerId && v.status !== "cancelled");
+  const pagoDe = {}, pagoMes = { v: 0 }; for (const p of todo.payments) { pagoDe[p.installmentId] = (pagoDe[p.installmentId] || 0) + c(p.amount); }
+  const instDe = {}; for (const i of todo.installments) (instDe[i.saleId] = instDe[i.saleId] || []).push(i);
+  const espera = (v) => (v.origem === "g360" ? !v.clientePagou : Boolean(v.andamento && !v.andamento.pago));
+  const resumo = (v) => { const l = (instDe[v.id] || []).map((i) => ({ venc: String(i.dueDate || ""), falta: Math.max(0, c(i.amount) - (pagoDe[i.id] || 0)) })).filter((i) => i.falta > 0).sort((a, b) => a.venc.localeCompare(b.venc));
+    const falta = l.reduce((t, i) => t + i.falta, 0), esp = espera(v); return { falta: falta / 100, venc: l[0]?.venc || "", espera: falta > 0 && esp, atraso: falta > 0 && !esp && l.some((i) => i.venc && i.venc < hoje), vencido: esp ? 0 : l.filter((i) => i.venc && i.venc < hoje).reduce((t, i) => t + i.falta, 0) / 100 }; };
+  const meusInst = new Set(minhas.flatMap((v) => (instDe[v.id] || []).map((i) => i.id)));
+  for (const p of todo.payments) if (meusInst.has(p.installmentId) && String(p.paidAt || "").slice(0, 7) === mes) pagoMes.v += c(p.amount);
+  const doMes = minhas.filter((v) => String(v.saleDate || "").slice(0, 7) === mes).sort((a, b) => String(a.saleDate).localeCompare(String(b.saleDate)));
+  const vendas = doMes.map((v) => { const r = resumo(v), val = num(v.saleValue), com = num(v.commissionValue); return { data: v.saleDate, cliente: String(v.client || "Cliente").slice(0, 60), valor: val, comissao: com, pct: val > 0 ? Math.round((com * 1000) / val) / 10 : 0, ...r }; });
+  const tot = { vendas: vendas.length, valor: vendas.reduce((t, v) => t + v.valor, 0), comissao: vendas.reduce((t, v) => t + v.comissao, 0), pagoMes: pagoMes.v / 100 };
+  const abertas = minhas.map((v) => ({ v, r: resumo(v) })), aberto = { total: abertas.reduce((t, o) => t + o.r.falta, 0), atraso: abertas.reduce((t, o) => t + o.r.vencido, 0) };
+  const andamento = abertas.filter((o) => o.r.falta > 0.005 || (o.v.andamento && num(o.v.andamento.feitas) < num(o.v.andamento.total)))
+    .map((o) => ({ cliente: String(o.v.client || "Cliente").slice(0, 60), etapa: String(o.v.andamento?.etapa || ""), prazo: String(o.v.andamento?.prazo || ""), pausado: Boolean(o.v.andamento?.pausado), falta: o.r.falta, espera: o.r.espera, atraso: o.r.atraso }))
+    .sort((a, b) => Number(b.atraso) - Number(a.atraso) || String(a.prazo || "9999").localeCompare(String(b.prazo || "9999")));
+  // mensagens e pedidos de site do mês (os mesmos números do Relatório de Prospecção) e a média dos vendedores
+  let prosp = null, media = null;
+  try {
+    if (mes <= hoje.slice(0, 7)) {
+      const fimM = new Date(mes + "-28T12:00:00Z"); fimM.setUTCDate(fimM.getUTCDate() + 4); fimM.setUTCDate(0);
+      const x = await montaProspeccao(client, meta, mes === hoje.slice(0, 7) ? "" : fimM.toISOString().slice(0, 10), null);
+      if (String(x.ref || "").slice(0, 7) === mes) {
+        const eq = (x.equipe || []).map((v) => ({ n: pri(v.n), env: num(v.mes), ped: num(v.ped) })), eu = eq.find((v) => v.n === nome);
+        if (eu && (eu.env || eu.ped)) prosp = { env: eu.env, ped: eu.ped };
+        const vend = eq.filter((v) => !/^eliel$/i.test(v.n)), nomes = new Set(vend.map((v) => v.n));
+        const vs = todo.sales.filter((v) => v.status !== "cancelled" && String(v.saleDate || "").slice(0, 7) === mes && nomes.has(pri(sellerById(meta, v.sellerId)?.name || v.sellerName)));
+        const varios = new Set(vs.map((v) => v.sellerId)).size > 1;   // média de vendas só com mais de um vendedor vendendo: senão ela mostraria a venda de um colega
+        if (vend.filter((v) => v.env > 0).length > 1) media = { env: vend.reduce((t, v) => t + v.env, 0), ped: vend.reduce((t, v) => t + v.ped, 0), vendas: varios ? vs.length : null, valor: varios ? vs.reduce((t, v) => t + num(v.saleValue), 0) : null };
+      }
+    }
+  } catch (e) { console.error("fechamento: prospecção", e && e.message); }
+  return { nome: seller.name, mes, hoje, parcial: mes === hoje.slice(0, 7), vendas, tot, aberto, andamento, prosp, media };
+}
 // Comissões ainda não pagas, no formato que o Gestão 360 usa.
 async function comissoesAbertas(client, meta) {
   const store = await readCommissionStore(client, null, false), pagoPor = {}, l = [];
@@ -2038,6 +2077,23 @@ export default async function handler(req, res) {
           items: found.map((c) => ({ ...sellerContactView(c), segmento: c.segmento, uf: c.uf, cidadeNome: c.cidadeNome })),
         });
         return;
+      }
+
+      // Fechamento do vendedor em PDF. O vendedor só recebe o dele (o servidor usa o vendedor da sessão); o Acesso 1 escolhe de quem.
+      if (mode === "commission_report") {
+        if (!session) { res.status(401).json({ error: "sessão inválida ou expirada" }); return; }
+        const mesR = String(req.query?.mes || ""); if (!/^\d{4}-(0[1-9]|1[0-2])$/.test(mesR)) { res.status(400).json({ error: "escolha o mês" }); return; }
+        let quem = "";
+        if (session.type === "admin") { const q = String(req.query?.seller || "").slice(0, 80); quem = sellerById(meta, q) ? q : sellerByName(meta, q)?.id || ""; }
+        else if (session.type === "commission" && session.sellerId) quem = session.sellerId;
+        else { const st = requireStateOrAdmin(meta, req, String(req.query?.seg || ""), String(req.query?.uf || "").toUpperCase()); if (st.type !== "state" || !st.sellerId) { res.status(403).json({ error: "abra um estado autorizado para ver o seu fechamento" }); return; } quem = st.sellerId; }
+        if (!quem || !sellerById(meta, quem)) { res.status(404).json({ error: "vendedor não encontrado" }); return; }
+        const Rf = await dadosFechamento(client, meta, quem, mesR), pdfF = await pdfVendedor(Rf);
+        const MF = ["Janeiro", "Fevereiro", "Março", "Abril", "Maio", "Junho", "Julho", "Agosto", "Setembro", "Outubro", "Novembro", "Dezembro"], nomeF = `Fechamento do Vendedor - ${String(Rf.nome).split(/\s+/)[0]} - ${MF[Number(mesR.slice(5)) - 1]} ${mesR.slice(0, 4)}.pdf`;
+        if (String(req.query.formato || "") === "base64") { res.status(200).json({ ok: true, nome: nomeF, base64: pdfF.toString("base64") }); return; }
+        res.setHeader("Content-Type", "application/pdf"); res.setHeader("Cache-Control", "no-store");
+        res.setHeader("Content-Disposition", `inline; filename*=UTF-8''${encodeURIComponent(nomeF)}`);
+        res.status(200).send(pdfF); return;
       }
 
       if (mode === "commissions") {
